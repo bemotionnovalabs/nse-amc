@@ -6,9 +6,18 @@
       "src": "app.py",
       "use": "@vercel/python",
       "config": { "includeFiles": "nse/**" }
+    },
+    {
+      "src": "nse/static/**",
+      "use": "@vercel/static"
     }
   ],
   "routes": [
+    {
+      "src": "/static/(.*)",
+      "headers": { "Cache-Control": "public, max-age=2592000, immutable" },
+      "dest": "/nse/static/$1"
+    },
     { "src": "/(.*)", "dest": "app.py" }
   ]
 }

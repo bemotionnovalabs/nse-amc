@@ -61,7 +61,7 @@
 
 <section id="nse-hero">
   <!-- Cinematic looping video background (place hero.mp4 in nse/static/video/) -->
-  <video id="heroBgVid" autoplay muted loop playsinline
+  <video id="heroBgVid" autoplay muted loop playsinline preload="none"
          style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;opacity:0;transition:opacity 2s ease">
     <source src="{{ url_for('static', filename='video/hero.mp4') }}" type="video/mp4">
   </video>
@@ -613,6 +613,12 @@ var NSE_MOBILE = window.innerWidth < 768;
   }
   vid.addEventListener('canplaythrough', onReady);
   vid.addEventListener('playing', onReady);
+  window.addEventListener('load', function(){
+    if(!NSE_MOBILE && vid.preload === 'none'){
+      vid.preload = 'auto';
+      vid.load();
+    }
+  });
   /* If video file is missing, nothing changes — canvas stays as background */
 })();
 

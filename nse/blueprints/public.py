@@ -37,9 +37,24 @@ def _save_attachments(files, ref_type, ref_id, att_type="photo"):
                 file_path=path, attachment_type=kind))
 
 
+_PLAN_CACHE = {"ts": 0.0, "plans": None}
+
+
 @public_bp.route("/")
 def home():
-    plans = AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price).all()
+    import time as _t
+    now = _t.time()
+    if _PLAN_CACHE["plans"] is not None and (now - _PLAN_CACHE["ts"]) < 300:
+        plans = _PLAN_CACHE["plans"]
+    else:
+        plans = AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price).all()
+        for _p in plans:
+            try:
+                db.session.expunge(_p)
+            except Exception:
+                pass
+        _PLAN_CACHE["plans"] = plans
+        _PLAN_CACHE["ts"] = now
 
     # Hero dashboard card personalisation:
     #   • logged-in customer WITH a contract → show their real data

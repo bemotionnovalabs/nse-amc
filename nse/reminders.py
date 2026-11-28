@@ -16,12 +16,16 @@ from flask import url_for
 def payment_reminders(customer_id=None):
     """Return a list of reminder dicts. If `customer_id` is given, only that
     customer's reminders are returned (for the portal profile view)."""
+    from sqlalchemy.orm import joinedload, selectinload
     from .models import Contract, Quotation, ServiceQuotation
 
     reminders = []
 
     # 1) AMC annual fee unpaid after 2+ completed visits ---------------------
-    q = Contract.query.filter(Contract.status == "active")
+    q = Contract.query.options(
+        joinedload(Contract.customer),
+        selectinload(Contract.visits),
+    ).filter(Contract.status == "active")
     if customer_id:
         q = q.filter(Contract.customer_id == customer_id)
     for c in q.all():
@@ -39,8 +43,11 @@ def payment_reminders(customer_id=None):
             })
 
     # 2) Visit-linked material quotes approved but unpaid --------------------
-    mq = Quotation.query.filter(Quotation.status == "approved",
-                                Quotation.payment_status != "paid")
+    mq = Quotation.query.options(
+        joinedload(Quotation.contract),
+        joinedload(Quotation.visit),
+    ).filter(Quotation.status == "approved",
+             Quotation.payment_status != "paid")
     for m in mq.all():
         cust_id = m.contract.customer_id if m.contract else None
         if customer_id and cust_id != customer_id:
@@ -59,8 +66,10 @@ def payment_reminders(customer_id=None):
         })
 
     # 3) Service quotations accepted but payment not confirmed ----------------
-    sq = ServiceQuotation.query.filter(ServiceQuotation.status == "accepted",
-                                       ServiceQuotation.payment_status != "paid")
+    sq = ServiceQuotation.query.options(
+        joinedload(ServiceQuotation.contract),
+    ).filter(ServiceQuotation.status == "accepted",
+             ServiceQuotation.payment_status != "paid")
     if customer_id:
         sq = sq.filter(ServiceQuotation.customer_id == customer_id)
     for s in sq.all():
@@ -188,9 +197,10 @@ def process_visit_reminders():
 def renewal_reminders(customer_id=None):
     """Active, not-yet-renewed contracts approaching expiry (or expired).
     Returns dicts sorted by urgency for the Ops renewals page & portal banner."""
+    from sqlalchemy.orm import joinedload
     from .models import Contract
 
-    q = Contract.query.filter(Contract.status == "active")
+    q = Contract.query.options(joinedload(Contract.customer)).filter(Contract.status == "active")
     if customer_id:
         q = q.filter(Contract.customer_id == customer_id)
 

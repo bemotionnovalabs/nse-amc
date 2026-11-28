@@ -113,12 +113,14 @@ def create_app(config_class=Config, root=None):
 
     _last_reminders_run = 0
     _staff_badge_cache = {}  # (user_id, is_manager) -> (timestamp, dict)
+    _user_notif_cache = {}   # user_id -> (timestamp, unread_count, recent_list)
 
     @app.context_processor
     def inject_globals():
         nonlocal _last_reminders_run
         import time as _t
         import threading as _th
+        from sqlalchemy import text as _sql_text
         from sqlalchemy.orm import joinedload
         from .models import Notification, ServiceQuotation, SupportTicket
 
@@ -126,8 +128,11 @@ def create_app(config_class=Config, root=None):
         if request.endpoint in ("static", "serve_media"):
             return {}
 
-        if request.method != "GET":
-            _staff_badge_cache.clear()
+        uid = current_user.id if (current_user and current_user.is_authenticated) else None
+        if request.method != "GET" and uid is not None:
+            _user_notif_cache.pop(uid, None)
+            _staff_badge_cache.pop((uid, False), None)
+            _staff_badge_cache.pop((uid, True), None)
 
         unread = 0
         recent_notifications = []
@@ -139,18 +144,29 @@ def create_app(config_class=Config, root=None):
         open_rework_count = 0
         open_enquiry_count = 0
 
-        if current_user and current_user.is_authenticated:
-            unread = Notification.query.filter_by(
-                user_id=current_user.id, read=False).count()
-            recent_notifications = (Notification.query
-                .filter_by(user_id=current_user.id)
-                .order_by(Notification.created_at.desc())
-                .limit(8).all())
+        if uid is not None:
+            now = _t.time()
+            ncached = _user_notif_cache.get(uid)
+            if ncached and (now - ncached[0]) < 15 and request.endpoint != "portal.notifications":
+                unread, recent_notifications = ncached[1], ncached[2]
+            else:
+                unread = Notification.query.filter_by(
+                    user_id=uid, read=False).count()
+                recent_notifications = (Notification.query
+                    .filter_by(user_id=uid)
+                    .order_by(Notification.created_at.desc())
+                    .limit(8).all())
+                # Detach lightweight Notification rows so they remain safe across requests
+                for _n in recent_notifications:
+                    try:
+                        db.session.expunge(_n)
+                    except Exception:
+                        pass
+                _user_notif_cache[uid] = (now, unread, recent_notifications)
 
             # Staff-only sidebar counts: cached for 20s per user to avoid 8+ DB round-trips per page load
             if current_user.is_staff:
-                now = _t.time()
-                cache_key = (current_user.id, bool(getattr(current_user, "is_manager", False)))
+                cache_key = (uid, bool(getattr(current_user, "is_manager", False)))
                 cached = _staff_badge_cache.get(cache_key)
                 if cached and (now - cached[0]) < 20:
                     counts = cached[1]
@@ -177,33 +193,35 @@ def create_app(config_class=Config, root=None):
                     except Exception:
                         reminder_count = 0
                     try:
-                        open_ticket_count = SupportTicket.query.filter(
-                            SupportTicket.status.in_(["open", "acknowledged"])).count()
-                    except Exception:
-                        open_ticket_count = 0
-                    try:
                         from .reminders import renewal_reminder_count
                         renewal_count = renewal_reminder_count()
                     except Exception:
                         renewal_count = 0
                     try:
-                        from .models import Contract, ReworkItem, Enquiry
                         if not getattr(current_user, "is_manager", False):
-                            open_lead_count = Contract.query.filter(
-                                Contract.inspection_technician_id == current_user.id,
-                                Contract.lead_stage.in_(["new", "inspection_scheduled"])
-                            ).count()
-                            open_enquiry_count = Enquiry.query.filter(
-                                Enquiry.assigned_to_id == current_user.id,
-                                Enquiry.status.notin_(["closed", "responded"])
-                            ).count()
+                            row = db.session.execute(_sql_text("""
+                                SELECT
+                                  (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open', 'acknowledged')) AS tkt,
+                                  (SELECT COUNT(*) FROM contracts WHERE inspection_technician_id = :uid AND lead_stage IN ('new', 'inspection_scheduled')) AS lead,
+                                  (SELECT COUNT(*) FROM enquiries WHERE assigned_to_id = :uid AND status NOT IN ('closed', 'responded')) AS enq,
+                                  (SELECT COUNT(*) FROM rework_items WHERE status = 'open') AS rwk
+                            """), {"uid": uid}).first()
                         else:
-                            open_lead_count = Contract.query.filter(
-                                Contract.lead_stage.isnot(None),
-                                Contract.lead_stage != "rework").count()
-                            open_enquiry_count = Enquiry.query.filter(Enquiry.status.in_(["new", "assigned"])).count()
-                        open_rework_count = ReworkItem.query.filter_by(status="open").count()
+                            row = db.session.execute(_sql_text("""
+                                SELECT
+                                  (SELECT COUNT(*) FROM support_tickets WHERE status IN ('open', 'acknowledged')) AS tkt,
+                                  (SELECT COUNT(*) FROM contracts WHERE lead_stage IS NOT NULL AND lead_stage != 'rework') AS lead,
+                                  (SELECT COUNT(*) FROM enquiries WHERE status IN ('new', 'assigned')) AS enq,
+                                  (SELECT COUNT(*) FROM rework_items WHERE status = 'open') AS rwk
+                            """)).first()
+                        if row:
+                            open_ticket_count = int(row.tkt or 0)
+                            open_lead_count = int(row.lead or 0)
+                            open_enquiry_count = int(row.enq or 0)
+                            open_rework_count = int(row.rwk or 0)
                     except Exception:
+                        db.session.rollback()
+                        open_ticket_count = 0
                         open_lead_count = 0
                         open_rework_count = 0
                         open_enquiry_count = 0
@@ -298,11 +316,18 @@ def create_app(config_class=Config, root=None):
         cache in particular will happily show a page from before your last
         template edit unless the response explicitly forbids it. Static files
         (CSS/JS/images/uploads) are left alone so they keep normal caching."""
-        if not request.path.startswith("/static/"):
+        if request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "public, max-age=2592000, stale-while-revalidate=86400"
+        elif (
+            request.method == "GET"
+            and response.status_code == 200
+            and request.endpoint in ("public.home", "public.policy")
+            and not (current_user and getattr(current_user, "is_authenticated", False))
+        ):
+            response.headers["Cache-Control"] = "public, max-age=60, s-maxage=300, stale-while-revalidate=600"
+        else:
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
             response.headers["Pragma"] = "no-cache"
-        else:
-            response.headers["Cache-Control"] = "public, max-age=2592000, stale-while-revalidate=86400"
         return response
 
     # Safe idempotent schema auto-sync: skip during serverless runtime (Vercel)

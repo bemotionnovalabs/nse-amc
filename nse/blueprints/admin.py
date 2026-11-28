@@ -57,12 +57,12 @@ def dashboard():
         .filter_by(status="pending")\
         .order_by(Contract.created_at.desc()).all()
     active = Contract.query.filter_by(status="active").count()
-    open_emergencies = ServiceRequest.query.filter(
-        ServiceRequest.request_type == "emergency",
-        ServiceRequest.status.notin_(["completed", "cancelled"])).all()
-    open_noc = ServiceRequest.query.filter(
-        ServiceRequest.request_type == "noc",
-        ServiceRequest.status.notin_(["completed", "cancelled"])).all()
+    open_srs = ServiceRequest.query.filter(
+        ServiceRequest.request_type.in_(["emergency", "noc"]),
+        ServiceRequest.status.notin_(["completed", "cancelled"])
+    ).all()
+    open_emergencies = [s for s in open_srs if s.request_type == "emergency"]
+    open_noc = [s for s in open_srs if s.request_type == "noc"]
     new_enquiries = Enquiry.query.filter_by(status="new").count()
     upcoming = Visit.query.options(
         joinedload(Visit.contract), joinedload(Visit.technician)
@@ -73,7 +73,7 @@ def dashboard():
     # Equipment due soon / overdue (only top 10 due items instead of full table scan)
     today = date.today()
     due_limit = today + timedelta(days=30)
-    due_refills = Equipment.query.filter(
+    due_refills = Equipment.query.options(joinedload(Equipment.contract)).filter(
         Equipment.next_refill_date != None,
         Equipment.next_refill_date <= due_limit
     ).order_by(Equipment.next_refill_date.asc()).limit(10).all()
@@ -1914,21 +1914,25 @@ def enquiries():
     elif tab == "my":
         query = query.filter(Enquiry.assigned_to_id == current_user.id)
 
-    items = query.order_by(Enquiry.created_at.desc()).all()
+    items = query.options(
+        joinedload(Enquiry.assigned_to),
+        joinedload(Enquiry.quotation),
+        selectinload(Enquiry.repair_visits),
+    ).order_by(Enquiry.created_at.desc()).all()
 
-    # KPI counts
-    all_enquiries = (
-        Enquiry.query.filter(Enquiry.assigned_to_id == current_user.id).all()
-        if is_pure_tech else Enquiry.query.all()
-    )
+    # Lightweight KPI counts (fetch only status & assigned_to_id columns instead of full rows)
+    stat_q = db.session.query(Enquiry.status, Enquiry.assigned_to_id)
+    if is_pure_tech:
+        stat_q = stat_q.filter(Enquiry.assigned_to_id == current_user.id)
+    stat_rows = stat_q.all()
     stats = {
-        "total": len(all_enquiries),
-        "new": sum(1 for e in all_enquiries if e.status == "new"),
-        "assigned": sum(1 for e in all_enquiries if e.status in ("assigned", "site_visit_scheduled", "site_visit_in_progress")),
-        "checklist": sum(1 for e in all_enquiries if e.status == "checklist_submitted"),
-        "quoted": sum(1 for e in all_enquiries if e.status == "quotation_generated"),
-        "closed": sum(1 for e in all_enquiries if e.status in ("closed", "responded")),
-        "my": sum(1 for e in all_enquiries if e.assigned_to_id == current_user.id) if current_user.is_authenticated else 0,
+        "total": len(stat_rows),
+        "new": sum(1 for st, _ in stat_rows if st == "new"),
+        "assigned": sum(1 for st, _ in stat_rows if st in ("assigned", "site_visit_scheduled", "site_visit_in_progress")),
+        "checklist": sum(1 for st, _ in stat_rows if st == "checklist_submitted"),
+        "quoted": sum(1 for st, _ in stat_rows if st == "quotation_generated"),
+        "closed": sum(1 for st, _ in stat_rows if st in ("closed", "responded")),
+        "my": sum(1 for _, aid in stat_rows if aid == current_user.id) if current_user.is_authenticated else 0,
     }
 
     # Available technicians for assignment / filter
@@ -3520,68 +3524,52 @@ def day_plan():
     today    = date.today()
     week_end = today + timedelta(days=7)
 
-    # 1. Maintenance Visits (Visit)
-    if current_user.is_manager:
-        today_visits = Visit.query.filter(
-            Visit.scheduled_date == today,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).all()
-        tomorrow_visits = Visit.query.filter(
-            Visit.scheduled_date == tomorrow,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).all()
-        week_visits = Visit.query.filter(
-            Visit.scheduled_date > tomorrow,
-            Visit.scheduled_date <= week_end,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).order_by(Visit.scheduled_date).all()
-    else:
-        today_visits = Visit.query.filter(
-            Visit.technician_id == current_user.id,
-            Visit.scheduled_date == today,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).all()
-        tomorrow_visits = Visit.query.filter(
-            Visit.technician_id == current_user.id,
-            Visit.scheduled_date == tomorrow,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).all()
-        week_visits = Visit.query.filter(
-            Visit.technician_id == current_user.id,
-            Visit.scheduled_date > tomorrow,
-            Visit.scheduled_date <= week_end,
-            Visit.status.in_(["scheduled", "in_progress"]),
-        ).order_by(Visit.scheduled_date).all()
+    # 1. Maintenance Visits (Visit) — 1 query instead of 3, with eager-loaded contract/customer
+    visit_q = Visit.query.options(
+        joinedload(Visit.contract).joinedload(Contract.customer)
+    ).filter(
+        Visit.scheduled_date >= today,
+        Visit.scheduled_date <= week_end,
+        Visit.status.in_(["scheduled", "in_progress"]),
+    )
+    if not current_user.is_manager:
+        visit_q = visit_q.filter(Visit.technician_id == current_user.id)
+    all_visits = visit_q.order_by(Visit.scheduled_date).all()
+    today_visits = [v for v in all_visits if v.scheduled_date == today]
+    tomorrow_visits = [v for v in all_visits if v.scheduled_date == tomorrow]
+    week_visits = [v for v in all_visits if v.scheduled_date > tomorrow]
 
-    # 2. Inquiries assigned for site inspection (Enquiry)
+    # 2. Inquiries assigned for site inspection (Enquiry) — 1 query instead of 4
     active_enq_status = ["assigned", "site_visit_scheduled", "site_visit_in_progress", "new"]
-    if current_user.is_manager:
-        enq_base = Enquiry.query.filter(Enquiry.status.in_(active_enq_status))
-    else:
-        enq_base = Enquiry.query.filter(Enquiry.assigned_to_id == current_user.id,
-                                        Enquiry.status.in_(active_enq_status))
+    enq_base = Enquiry.query.filter(Enquiry.status.in_(active_enq_status))
+    if not current_user.is_manager:
+        enq_base = enq_base.filter(Enquiry.assigned_to_id == current_user.id)
+    all_enqs = enq_base.filter(
+        or_(Enquiry.visit_scheduled_date.is_(None), Enquiry.visit_scheduled_date <= week_end)
+    ).order_by(Enquiry.created_at.desc()).all()
+    today_enquiries = [e for e in all_enqs if e.visit_scheduled_date == today]
+    tomorrow_enquiries = [e for e in all_enqs if e.visit_scheduled_date == tomorrow]
+    week_enquiries = sorted(
+        [e for e in all_enqs if e.visit_scheduled_date and tomorrow < e.visit_scheduled_date <= week_end],
+        key=lambda e: e.visit_scheduled_date,
+    )
+    pending_enquiries = [e for e in all_enqs if not e.visit_scheduled_date or e.visit_scheduled_date < today]
 
-    today_enquiries = enq_base.filter(Enquiry.visit_scheduled_date == today).all()
-    tomorrow_enquiries = enq_base.filter(Enquiry.visit_scheduled_date == tomorrow).all()
-    week_enquiries = enq_base.filter(Enquiry.visit_scheduled_date > tomorrow,
-                                    Enquiry.visit_scheduled_date <= week_end).order_by(Enquiry.visit_scheduled_date).all()
-    pending_enquiries = enq_base.filter(or_(Enquiry.visit_scheduled_date.is_(None),
-                                           Enquiry.visit_scheduled_date < today)).order_by(Enquiry.created_at.desc()).all()
-
-    # 3. AMC Lead Inspections (Contract)
+    # 3. AMC Lead Inspections (Contract) — 1 query instead of 4
     lead_stages = ["new", "inspection_scheduled"]
-    if current_user.is_manager:
-        lead_base = Contract.query.filter(Contract.lead_stage.in_(lead_stages))
-    else:
-        lead_base = Contract.query.filter(Contract.inspection_technician_id == current_user.id,
-                                          Contract.lead_stage.in_(lead_stages))
-
-    today_leads = lead_base.filter(Contract.inspection_scheduled_date == today).all()
-    tomorrow_leads = lead_base.filter(Contract.inspection_scheduled_date == tomorrow).all()
-    week_leads = lead_base.filter(Contract.inspection_scheduled_date > tomorrow,
-                                 Contract.inspection_scheduled_date <= week_end).order_by(Contract.inspection_scheduled_date).all()
-    pending_leads = lead_base.filter(or_(Contract.inspection_scheduled_date.is_(None),
-                                        Contract.inspection_scheduled_date < today)).order_by(Contract.created_at.desc()).all()
+    lead_base = Contract.query.filter(Contract.lead_stage.in_(lead_stages))
+    if not current_user.is_manager:
+        lead_base = lead_base.filter(Contract.inspection_technician_id == current_user.id)
+    all_leads = lead_base.filter(
+        or_(Contract.inspection_scheduled_date.is_(None), Contract.inspection_scheduled_date <= week_end)
+    ).order_by(Contract.created_at.desc()).all()
+    today_leads = [c for c in all_leads if c.inspection_scheduled_date == today]
+    tomorrow_leads = [c for c in all_leads if c.inspection_scheduled_date == tomorrow]
+    week_leads = sorted(
+        [c for c in all_leads if c.inspection_scheduled_date and tomorrow < c.inspection_scheduled_date <= week_end],
+        key=lambda c: c.inspection_scheduled_date,
+    )
+    pending_leads = [c for c in all_leads if not c.inspection_scheduled_date or c.inspection_scheduled_date < today]
 
     return render_template("admin/day_plan.html",
                            today_visits=today_visits,

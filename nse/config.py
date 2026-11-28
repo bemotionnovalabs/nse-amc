@@ -31,9 +31,9 @@ class Config:
             "poolclass": QueuePool,
             "pool_size": 5,
             "max_overflow": 2,
-            "pool_recycle": 300,
+            "pool_recycle": 120,
             "pool_timeout": 10,
-            "pool_pre_ping": True,
+            "pool_pre_ping": False,
         }
 
     UPLOAD_FOLDER = BASE_DIR / "nse" / "static" / "uploads"

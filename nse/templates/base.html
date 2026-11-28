@@ -6,9 +6,7 @@
   <title>{% block title %}{{ COMPANY_NAME }}{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/logo-emblem.png') }}">
 
-  <!-- Inter + JetBrains Mono + Tailwind CDN preconnect -->
-  <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin>
-  <link rel="dns-prefetch" href="https://cdn.tailwindcss.com">
+  <!-- Inter + JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -16,26 +14,8 @@
   <!-- Anti-FOUC -->
   <script>(function(){if(localStorage.getItem('nse-theme')==='dark')document.documentElement.classList.add('dark')})();</script>
 
-  <!-- Tailwind CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: { extend: {
-        colors: {
-          canvas:  '#f6f5f2',
-          'surface-1':'#ffffff','surface-2':'#f6f5f2','surface-3':'#eceae4','surface-4':'#e6e4dd',
-          hairline:'#eceae4','hairline-strong':'#e6e4dd',
-          ink:'#1b1c22','ink-muted':'#4a4b52','ink-subtle':'#8a8a90','ink-tertiary':'#9a9aa2',
-          primary:{ DEFAULT:'#072076', hover:'#0a2a8f' },
-          amber:{  DEFAULT:'#f59e0b', hover:'#d97706', light:'#fbf0dc', dark:'#b45309' },
-          success:'#17864a', danger:'#d23f3f',
-          navy:{ 50:'#eef1fb',100:'#dce4f4',600:'#2a336b',700:'#1f2650',800:'#141834',900:'#0e1228' },
-        },
-        fontFamily:{ sans:['Inter','system-ui','sans-serif'], mono:['JetBrains Mono','monospace'] },
-      }}
-    }
-  </script>
+  <!-- Pre-compiled Tailwind CSS (cached 30d; eliminates browser JIT compilation) -->
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tailwind.min.css') }}">
 
   <style>
     *,*::before,*::after{box-sizing:border-box;}
