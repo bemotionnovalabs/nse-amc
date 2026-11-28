@@ -265,7 +265,7 @@
             </div>
             <div>
               <label class="block text-[11px] font-semibold text-slate-600 mb-1">Schedule Date</label>
-              <input type="date" name="scheduled_date"
+              <input type="date" name="scheduled_date" min="{{ today.isoformat() }}"
                      class="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white outline-hidden">
             </div>
           </div>

@@ -53,6 +53,28 @@ def create_app(config_class=Config, root=None):
     app.register_blueprint(sq_bp)
     app.register_blueprint(api_bp)
 
+    @app.route("/notifications/poll")
+    def live_notifications_poll():
+        from flask import jsonify, url_for
+        from .models import Notification
+        if not (current_user and current_user.is_authenticated):
+            return jsonify({"unread": 0, "items": []}), 401
+        uid = current_user.id
+        unread = Notification.query.filter_by(user_id=uid, read=False).count()
+        rows = (Notification.query
+                .filter_by(user_id=uid)
+                .order_by(Notification.created_at.desc())
+                .limit(8).all())
+        items = [{
+            "id": n.id,
+            "title": n.title,
+            "body": (n.body or "")[:80],
+            "link": url_for("portal.open_notification", notif_id=n.id),
+            "read": bool(n.read),
+            "date": n.created_at.strftime("%d %b %Y") if n.created_at else "",
+        } for n in rows]
+        return jsonify({"unread": unread, "items": items})
+
     @app.route("/media/<path:file_path>")
     def serve_media(file_path):
         from flask import Response, abort
@@ -124,8 +146,8 @@ def create_app(config_class=Config, root=None):
         from sqlalchemy.orm import joinedload
         from .models import Notification, ServiceQuotation, SupportTicket
 
-        # Skip all DB queries for static/media asset requests
-        if request.endpoint in ("static", "serve_media"):
+        # Skip all DB queries for static/media/poll asset requests
+        if request.endpoint in ("static", "serve_media", "live_notifications_poll"):
             return {}
 
         uid = current_user.id if (current_user and current_user.is_authenticated) else None

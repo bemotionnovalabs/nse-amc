@@ -65,14 +65,14 @@
       <details class="nse-bell" style="position:relative;">
         <summary style="list-style:none;cursor:pointer;width:34px;height:34px;border-radius:8px;background:#fff;border:1px solid var(--hair2);display:flex;align-items:center;justify-content:center;position:relative;">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4a4b52" stroke-width="1.9"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
-          {% if unread_notifications %}<span style="position:absolute;top:5px;right:6px;width:8px;height:8px;background:#072076;border-radius:50%;border:1.5px solid #fff;"></span>{% endif %}
+          <span id="nse-bell-dot" style="position:absolute;top:5px;right:6px;width:8px;height:8px;background:#072076;border-radius:50%;border:1.5px solid #fff;{% if not unread_notifications %}display:none;{% endif %}"></span>
         </summary>
         <div style="position:absolute;right:0;top:calc(100% + 6px);width:300px;background:#fff;border:1px solid var(--hair);border-radius:12px;box-shadow:0 8px 24px -8px rgba(16,24,40,.12);z-index:50;overflow:hidden;">
           <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--hair3);">
             <span style="font-size:13px;font-weight:600;">Notifications</span>
             {% if unread_notifications %}<a href="{{ url_for('portal.mark_read') }}" style="font-size:11.5px;color:var(--pri);">Mark all read</a>{% endif %}
           </div>
-          <div style="max-height:300px;overflow-y:auto;">
+          <div id="nse-bell-list" data-latest-id="{{ recent_notifications[0].id if recent_notifications else 0 }}" data-fallback-url="{{ url_for('portal.notifications') }}" style="max-height:300px;overflow-y:auto;">
             {% for n in recent_notifications %}
             <a href="{{ url_for('portal.open_notification', notif_id=n.id) if n.id else (n.link or url_for('portal.notifications')) }}" style="display:block;padding:10px 14px;font-size:12.5px;border-bottom:1px solid var(--hair3);text-decoration:none;color:var(--ink);{% if not n.read %}font-weight:600;{% endif %}">
               <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ n.title }}</div>
@@ -238,5 +238,6 @@ function dismissNotifModal() {
   function nseChime(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var c=new C(),notes=[[880,0],[1318.5,.12]];notes.forEach(function(n){var o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=n[0];o.connect(g);g.connect(c.destination);var t=c.currentTime+n[1];g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.5);o.start(t);o.stop(t+.55);});}catch(e){}}
   document.addEventListener('DOMContentLoaded',function(){if(!!document.querySelector('[data-nse-chime]')||new URLSearchParams(window.location.search).get('chime')==='1')nseChime();});
 </script>
+<script src="{{ url_for('static', filename='js/live_notifications.js') }}" defer></script>
 {% block scripts %}{% endblock %}
 {% endblock body %}

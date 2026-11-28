@@ -331,7 +331,7 @@ def leads():
         unified_leads.append({
             "id": e.id,
             "is_enquiry": True,
-            "reference": e.reference or f"INQ-{e.id:04d}",
+            "reference": e.ref_code,
             "client_name": e.name or "Unnamed Client",
             "phone": e.phone or "",
             "email": e.email or "",
@@ -457,9 +457,13 @@ def schedule_inspection(lead_id):
     
     was_scheduled = bool(c.lead_stage == "inspection_scheduled" or c.inspection_scheduled_date)
 
+    parsed_date = (datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else None)
+    if parsed_date and parsed_date < date.today():
+        flash("Please select today or a future date for the inspection.", "warning")
+        return redirect(url_for("admin.lead_detail", lead_id=c.id))
+
     c.inspection_technician_id = tech.id if tech else None
-    c.inspection_scheduled_date = (datetime.strptime(date_str, "%Y-%m-%d").date()
-                                   if date_str else None)
+    c.inspection_scheduled_date = parsed_date
     c.lead_stage = "inspection_scheduled"
 
     # Auto-link or create customer account so they can log in and receive notifications
@@ -1309,6 +1313,9 @@ def reschedule_visit(visit_id):
     changed = False
     if ds:
         new_date = datetime.strptime(ds, "%Y-%m-%d").date()
+        if new_date < date.today():
+            flash("Please select today or a future date to reschedule.", "warning")
+            return redirect(url_for("admin.contract", contract_id=v.contract_id))
         if _apply_reschedule(v, new_date):
             changed = True
             flash(f"{v.label} rescheduled to {new_date:%d %b %Y}. Client notified.", "success")
@@ -1699,11 +1706,34 @@ def survey_to_quote(survey_id):
 @staff_required
 def requests_list():
     rtype = request.args.get("type")
-    q = ServiceRequest.query
-    if rtype:
-        q = q.filter_by(request_type=rtype)
-    items = q.order_by(ServiceRequest.created_at.desc()).all()
-    return render_template("admin/requests.html", requests=items, rtype=rtype)
+    items = []
+    if rtype != "repair":
+        q = ServiceRequest.query
+        if rtype:
+            q = q.filter_by(request_type=rtype)
+        items = q.order_by(ServiceRequest.created_at.desc()).all()
+
+    repair_enquiries = []
+    if rtype in (None, "", "repair"):
+        eq = Enquiry.query.filter(
+            or_(
+                Enquiry.service_requirement.ilike("%repair%"),
+                Enquiry.service_requirement.ilike("%fix%"),
+                Enquiry.subject.ilike("%repair%"),
+                Enquiry.subject.ilike("%fix%"),
+            )
+        )
+        is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
+        if is_pure_tech:
+            eq = eq.filter(Enquiry.assigned_to_id == current_user.id)
+        repair_enquiries = eq.order_by(Enquiry.created_at.desc()).all()
+
+    return render_template(
+        "admin/requests.html",
+        requests=items,
+        repair_enquiries=repair_enquiries,
+        rtype=rtype,
+    )
 
 
 @admin_bp.route("/request/<int:req_id>", methods=["GET", "POST"])
@@ -1992,7 +2022,7 @@ def enquiry_new():
         db.session.add(e)
         db.session.flush()
 
-        e.reference = f"INQ-{e.id:04d}"
+        e.reference = f"ENQ-{e.id:04d}"
 
         # Initial history
         db.session.add(InquiryHistory(
@@ -2132,9 +2162,14 @@ def enquiry_assign(enq_id):
     e.assigned_at = datetime.utcnow()
     if visit_date_str:
         try:
-            e.visit_scheduled_date = datetime.strptime(visit_date_str, "%Y-%m-%d").date()
+            parsed_visit_date = datetime.strptime(visit_date_str, "%Y-%m-%d").date()
         except Exception:
-            pass
+            parsed_visit_date = None
+        if parsed_visit_date and parsed_visit_date < date.today():
+            flash("Please select today or a future date for the site visit.", "warning")
+            return redirect(url_for("admin.enquiry_detail", enq_id=e.id))
+        if parsed_visit_date:
+            e.visit_scheduled_date = parsed_visit_date
     e.visit_time_slot = time_slot
     e.team_leader_notes = leader_notes
 
@@ -2533,7 +2568,7 @@ def enquiry_suggest_amc(enq_id):
     e = db.session.get(Enquiry, enq_id) or abort(404)
     plan_id = request.form.get("amc_plan_id", type=int)
     plan = db.session.get(AMCPlan, plan_id) if plan_id else None
-    plan_label = f"{plan.name} (₹{plan.price:,.0f} · {plan.visits_per_year} visits/yr)" if plan else "Annual Maintenance Contract (AMC)"
+    plan_label = f"{plan.name} ({plan.visits_per_year} visits/yr)" if plan else "Annual Maintenance Contract (AMC)"
     note = (request.form.get("suggestion_note") or "").strip() or (
         "Based on your recent site inspection & service, we recommend an Annual Maintenance Contract for year-round fire safety compliance."
     )
@@ -2546,16 +2581,22 @@ def enquiry_suggest_amc(enq_id):
         actor_name=current_user.name,
         details=details,
     ))
-    if e.customer_id:
+    cust_uid = e.customer_id
+    if not cust_uid and e.phone:
+        _cu = User.query.filter_by(phone=e.phone).first()
+        if _cu:
+            cust_uid = _cu.id
+    if cust_uid:
         try:
+            # Do not include price in the customer notification
             notify(
-                e.customer_id,
+                cust_uid,
                 title=f"Recommended AMC Plan — {e.ref_code}",
                 body=f"{plan_label}: {note}",
-                link=url_for("public.apply")
+                link=url_for("portal.dashboard")
             )
             db.session.add(CustomerJourneyEvent(
-                customer_id=e.customer_id,
+                customer_id=cust_uid,
                 event_type="amc_suggested",
                 description=f"Recommended {plan_label} after {e.ref_code}",
                 ref_type="enquiry",
@@ -2610,6 +2651,9 @@ def enquiry_add_repair_visit(enq_id):
         sched_date = datetime.strptime(sched_raw, "%Y-%m-%d").date() if sched_raw else date.today()
     except ValueError:
         sched_date = date.today()
+    if sched_date < date.today():
+        flash("Please select today or a future date for the repair visit.", "warning")
+        return redirect(request.referrer or url_for("admin.enquiry_detail", enq_id=e.id))
 
     next_num = (len(e.repair_visits) + 1) if getattr(e, "repair_visits", None) else 1
     ev = EnquiryVisit(

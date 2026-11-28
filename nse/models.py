@@ -1089,7 +1089,7 @@ class Enquiry(db.Model):
     __tablename__ = "enquiries"
 
     id = db.Column(db.Integer, primary_key=True)
-    reference = db.Column(db.String(32), unique=True, index=True)  # INQ-0001
+    reference = db.Column(db.String(32), unique=True, index=True)  # ENQ-0001
     name = db.Column(db.String(120), nullable=False)
     phone = db.Column(db.String(20))
     email = db.Column(db.String(120))
@@ -1137,7 +1137,8 @@ class Enquiry(db.Model):
 
     @property
     def ref_code(self):
-        return self.reference or f"INQ-{self.id:04d}"
+        ref = self.reference or f"ENQ-{self.id:04d}"
+        return f"ENQ-{ref[4:]}" if ref.startswith("INQ-") else ref
 
     @property
     def lead_category(self):
@@ -1400,6 +1401,18 @@ class ServiceQuotation(db.Model):
         except Exception:
             last_num = 0
         self.quotation_number = f"{prefix}{last_num + 1:05d}"
+
+    @property
+    def has_amc_option(self):
+        """True only when this quotation actually includes an AMC service/line item."""
+        if self.service_type == "amc":
+            return True
+        return any(
+            (it.category == "Annual Maintenance Contract")
+            or (it.unit == "Annual Contract")
+            or ("amc" in (it.category or "").lower())
+            for it in (self.items or [])
+        )
 
     # items grouped by category — used in PDF and display templates
     @property

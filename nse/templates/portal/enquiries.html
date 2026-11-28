@@ -43,7 +43,7 @@
       <!-- Top Row: Reference + Status -->
       <div class="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-slate-100">
         <div class="flex items-center gap-3">
-          <span class="font-mono text-sm font-extrabold text-navy-900 px-3 py-1 bg-slate-100 rounded-lg">{{ e.reference or ('INQ-' ~ '%04d'|format(e.id)) }}</span>
+          <span class="font-mono text-sm font-extrabold text-navy-900 px-3 py-1 bg-slate-100 rounded-lg">{{ e.ref_code }}</span>
           <span class="text-xs text-slate-500">{{ e.created_at|datefmt }}</span>
         </div>
         <span class="text-xs font-semibold px-3 py-1 rounded-full border {{ badge_info[1] }}">

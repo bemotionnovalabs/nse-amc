@@ -931,6 +931,127 @@ def service_quotation_negotiate(sq_id):
 # Customer profile (extended fields: company, GST, photo)
 # ─────────────────────────────────────────────────────────────────
 
+@portal_bp.route("/enquiry/<int:enq_id>/amc-respond", methods=["POST"])
+@login_required
+@customer_required
+def enquiry_amc_respond(enq_id):
+    """Customer directly accepts or rejects an admin AMC recommendation without refilling the form."""
+    from ..models import InquiryHistory
+    from ..utils import notify_staff, notify_managers
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    if e.customer_id != current_user.id and (not current_user.phone or e.phone != current_user.phone):
+        abort(403)
+
+    decision = (request.form.get("decision") or "").strip().lower()
+    if decision == "accept":
+        # Match suggested AMCPlan if mentioned in history
+        matched_plan = None
+        sug_logs = [h for h in e.history_logs if h.action == "AMC Suggested to Customer"]
+        if sug_logs:
+            det = (sug_logs[-1].details or "").lower()
+            for p in AMCPlan.query.filter_by(active=True).all():
+                if p.name and p.name.lower() in det:
+                    matched_plan = p
+                    break
+
+        c = Contract(
+            status="pending",
+            lead_stage="pending_agreement",
+            project_type="new",
+            customer_id=current_user.id,
+            plan_id=matched_plan.id if matched_plan else None,
+            applicant_name=e.name or current_user.name,
+            applicant_phone=e.phone or current_user.phone,
+            applicant_email=e.email or current_user.email,
+            site_name=e.subject or e.service_requirement or f"Site ({e.ref_code})",
+            site_address=e.address or current_user.address,
+            area=e.area or current_user.area,
+            latitude=e.latitude,
+            longitude=e.longitude,
+            price=matched_plan.price if matched_plan else 0,
+            total_visits=matched_plan.visits_per_year if matched_plan else 4,
+            payment_status="unpaid",
+        )
+        db.session.add(c)
+        db.session.flush()
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="AMC Recommendation Accepted",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"Customer accepted AMC recommendation directly from dashboard. Contract {c.reference} created.",
+        ))
+        db.session.add(CustomerJourneyEvent(
+            customer_id=current_user.id,
+            event_type="amc_started",
+            description=f"Accepted recommended AMC ({c.reference}) from {e.ref_code}",
+            ref_type="contract",
+            ref_id=c.id,
+        ))
+        db.session.commit()
+        try:
+            notify_staff(
+                f"AMC Accepted — {e.ref_code}",
+                f"{current_user.name} accepted the recommended AMC ({c.reference}).",
+                link=url_for("admin.contract", contract_id=c.id),
+            )
+        except Exception:
+            pass
+        flash(f"AMC created ({c.reference})! Please review and sign your agreement.", "success")
+        return redirect(url_for("portal.contract", contract_id=c.id))
+
+    # Reject flow
+    reason = (request.form.get("reject_reason") or "").strip()
+    want_negotiate = (request.form.get("want_negotiate") or "no").strip().lower()
+    desired_price = (request.form.get("desired_price") or "").strip()
+    reject_note = (request.form.get("reject_note") or "").strip()
+
+    if reason == "price" and want_negotiate == "yes":
+        price_lbl = f"₹{desired_price}" if desired_price else "custom price"
+        details = f"Customer rejected AMC due to price and requested negotiation at {price_lbl}."
+        if reject_note:
+            details += f" Note: {reject_note}"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="AMC Price Negotiation Requested",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=details,
+        ))
+        db.session.commit()
+        try:
+            notify_managers(
+                f"AMC Price Negotiation — {e.ref_code}",
+                f"{current_user.name} wants to negotiate AMC price to {price_lbl}.",
+                link=url_for("admin.enquiry_detail", enq_id=e.id),
+            )
+        except Exception:
+            pass
+        flash("Your price negotiation request has been sent to our team!", "success")
+    else:
+        reason_map = {
+            "price": "Price / Budget too high (no negotiation)",
+            "existing_amc": "Already have an existing AMC provider",
+            "one_time": "Needed one-time repair / inspection only",
+            "later": "Will decide later",
+            "other": "Other",
+        }
+        reason_txt = reason_map.get(reason, reason or "Declined by customer")
+        details = f"Reason: {reason_txt}."
+        if reject_note:
+            details += f" Note: {reject_note}"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="AMC Recommendation Declined",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=details,
+        ))
+        db.session.commit()
+        flash("Thank you for your response.", "info")
+
+    return redirect(url_for("portal.dashboard"))
+
 @portal_bp.route("/profile", methods=["GET", "POST"])
 @login_required
 @customer_required

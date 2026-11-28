@@ -154,7 +154,7 @@
     <form method="post" action="{{ url_for('admin.schedule_inspection', lead_id=c.id) }}" class="grid sm:grid-cols-3 gap-3 items-end">
       <label class="block">
         <span class="text-sm font-medium text-ink-muted">Inspection Date</span>
-        <input type="date" name="inspection_date" value="{{ c.inspection_scheduled_date.isoformat() if c.inspection_scheduled_date }}" class="mt-1.5 w-full px-3 py-2.5" required>
+        <input type="date" name="inspection_date" min="{{ today.isoformat() }}" value="{{ c.inspection_scheduled_date.isoformat() if c.inspection_scheduled_date }}" class="mt-1.5 w-full px-3 py-2.5" required>
       </label>
       <label class="block">
         <span class="text-sm font-medium text-ink-muted">Assigned Technician</span>

@@ -442,7 +442,7 @@ def enquiry(lead_category="enquiry"):
         db.session.add(e)
         db.session.flush()
 
-        e.reference = f"INQ-{e.id:04d}"
+        e.reference = f"ENQ-{e.id:04d}"
 
         # Save voice note if recorded
         try:
@@ -644,7 +644,7 @@ def custom_plan():
                     message=message, status="new")
         db.session.add(e)
         db.session.flush()
-        e.reference = f"INQ-{e.id:04d}"
+        e.reference = f"ENQ-{e.id:04d}"
         db.session.commit()
         notify_managers(
             title=f"New Custom Plan Enquiry — {e.reference}",

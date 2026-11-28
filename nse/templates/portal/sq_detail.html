@@ -32,7 +32,7 @@
     {% if sq.status in ('sent', 'viewed', 'negotiation_requested') %}
     <div class="flex items-center flex-wrap gap-3 mt-2">
       <form method="post" action="{{ url_for('portal.service_quotation_accept', sq_id=sq.id) }}" class="m-0 flex items-center flex-wrap gap-2">
-        {% if not sq.contract_id %}
+        {% if not sq.contract_id and sq.has_amc_option %}
         <button type="submit" name="start_amc" value="1" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer">
           ✓ Accept &amp; Start AMC ({{ sq.grand_total|rupees }})
         </button>
@@ -58,7 +58,7 @@
   </div>
   {% endif %}
 
-  {% if not sq.contract_id and sq.status in ('sent', 'viewed', 'negotiation_requested') %}
+  {% if not sq.contract_id and sq.has_amc_option and sq.status in ('sent', 'viewed', 'negotiation_requested') %}
   <!-- Modal: Ask Reason When Accepting Without AMC -->
   <div id="declineAmcModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
@@ -182,7 +182,7 @@
       {% if sq.status in ('sent', 'viewed') or (sq.status == 'negotiation_requested' and sq.staff_response) %}
       <div class="flex items-center flex-wrap gap-2">
         <form method="post" action="{{ url_for('portal.service_quotation_accept', sq_id=sq.id) }}" class="m-0 flex items-center flex-wrap gap-2">
-          {% if not sq.contract_id %}
+          {% if not sq.contract_id and sq.has_amc_option %}
           <button type="submit" name="start_amc" value="1" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-sm transition flex items-center gap-2 cursor-pointer">
             <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
             Accept &amp; Start AMC ({{ sq.grand_total|rupees }})
