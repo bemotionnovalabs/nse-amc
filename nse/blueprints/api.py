@@ -3584,6 +3584,38 @@ def api_ops_quotation_reply(sq_id):
     return jsonify(ok=True)
 
 
+@api_bp.route("/ops/quotations/<int:sq_id>/mark-paid", methods=["POST"])
+@technician_only
+def api_ops_quotation_mark_paid(sq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can mark quotations paid."), 403
+    sq = db.session.get(ServiceQuotation, sq_id)
+    if not sq:
+        return jsonify(error="Quotation not found."), 404
+    sq.payment_status = "paid"
+    sq.paid_at = datetime.utcnow()
+    db.session.commit()
+    if sq.customer_id:
+        notify(sq.customer_id, f"Payment Received — {sq.reference}", f"Payment for {sq.reference} has been marked received.", link=url_for("portal.service_quotation", sq_id=sq.id))
+    return jsonify(ok=True, payment_status=sq.payment_status)
+
+
+@api_bp.route("/ops/quotations/<int:sq_id>/delete", methods=["POST"])
+@technician_only
+def api_ops_quotation_delete(sq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can delete quotations."), 403
+    sq = db.session.get(ServiceQuotation, sq_id)
+    if not sq:
+        return jsonify(error="Quotation not found."), 404
+    if sq.status == "accepted":
+        return jsonify(error="Accepted quotations cannot be deleted."), 400
+    Enquiry.query.filter_by(quotation_id=sq.id).update({"quotation_id": None})
+    db.session.delete(sq)
+    db.session.commit()
+    return jsonify(ok=True)
+
+
 # --------------------------------------------------------------------------- #
 # Admin Contracts, Support Tickets, Calendar & Analytics
 # --------------------------------------------------------------------------- #
@@ -3669,6 +3701,55 @@ def api_ops_contract_detail(contract_id):
         "visits": visits,
         "created_at": _d(c.created_at),
     })
+
+
+@api_bp.route("/ops/contracts/<int:contract_id>/renew", methods=["POST"])
+@technician_only
+def api_ops_contract_renew(contract_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can renew contracts."), 403
+    c = db.session.get(Contract, contract_id)
+    if not c:
+        return jsonify(error="Contract not found."), 404
+    from datetime import timedelta
+    base_start = c.end_date if (c.end_date and c.end_date >= date.today()) else date.today()
+    c.start_date = base_start
+    c.end_date = base_start + timedelta(days=365)
+    c.status = "active"
+    db.session.commit()
+    if c.customer_id:
+        notify(c.customer_id, f"AMC Renewed — {c.reference}", f"Your AMC {c.reference} has been renewed until {c.end_date.strftime('%d %b %Y')}.", link=url_for("portal.contract", contract_id=c.id))
+    return jsonify(ok=True, end_date=_d(c.end_date))
+
+
+@api_bp.route("/ops/contracts/<int:contract_id>/remind-payment", methods=["POST"])
+@technician_only
+def api_ops_contract_remind_payment(contract_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can send payment reminders."), 403
+    c = db.session.get(Contract, contract_id)
+    if not c:
+        return jsonify(error="Contract not found."), 404
+    if c.customer_id:
+        notify(c.customer_id, f"Payment Reminder — {c.reference}", f"Friendly reminder for AMC {c.reference} payment.", link=url_for("portal.contract", contract_id=c.id))
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/service-requests/<int:req_id>/status", methods=["POST"])
+@technician_only
+def api_ops_service_request_status(req_id):
+    sr = db.session.get(ServiceRequest, req_id)
+    if not sr:
+        return jsonify(error="Service request not found."), 404
+    body = request.get_json(silent=True) or {}
+    new_status = (body.get("status") or "").strip()
+    if new_status not in ("open", "acknowledged", "in_progress", "resolved", "closed"):
+        return jsonify(error="Invalid status."), 400
+    sr.status = new_status
+    db.session.commit()
+    if sr.customer_id:
+        notify(sr.customer_id, f"Request Update — {sr.reference}", f"Your {sr.request_type} request is now {new_status.replace('_', ' ')}.", link=url_for("portal.requests_list"))
+    return jsonify(ok=True, status=sr.status)
 
 
 @api_bp.route("/ops/tickets")
