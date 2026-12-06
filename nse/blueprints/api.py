@@ -1609,14 +1609,29 @@ def api_customer_equipment_detail(equip_id):
 @api_bp.route("/amc-requests")
 @customer_only
 def api_customer_amc_requests():
+    from sqlalchemy import or_
     u = g.current_user
+    variants = _phone_variants(u.phone)
+    clean_p = _clean_phone(u.phone)
+    last10 = clean_p[-10:] if len(clean_p) >= 10 else clean_p
+
+    c_filters = [Contract.customer_id == u.id]
+    if variants:
+        c_filters.append(Contract.applicant_phone.in_(variants))
+    if last10:
+        c_filters.append(Contract.applicant_phone.ilike(f"%{last10}%"))
     pending_contracts = Contract.query.filter(
-        (Contract.customer_id == u.id) | (Contract.applicant_phone == u.phone),
+        or_(*c_filters),
         Contract.status == "pending"
     ).order_by(Contract.created_at.desc()).all()
 
+    e_filters = [Enquiry.customer_id == u.id]
+    if variants:
+        e_filters.append(Enquiry.phone.in_(variants))
+    if last10:
+        e_filters.append(Enquiry.phone.ilike(f"%{last10}%"))
     enquiries = Enquiry.query.filter(
-        (Enquiry.customer_id == u.id) | (Enquiry.phone == u.phone)
+        or_(*e_filters)
     ).order_by(Enquiry.created_at.desc()).all()
 
     apps = [{
