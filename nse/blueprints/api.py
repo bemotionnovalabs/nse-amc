@@ -676,15 +676,21 @@ def dashboard():
 
     u = g.current_user
     variants = _phone_variants(u.phone)
+    clean_p = _clean_phone(u.phone)
+    last10 = clean_p[-10:] if len(clean_p) >= 10 else clean_p
 
     c_filters = [Contract.customer_id == u.id]
     if variants:
         c_filters.append(Contract.applicant_phone.in_(variants))
+    if last10:
+        c_filters.append(Contract.applicant_phone.ilike(f"%{last10}%"))
     contracts = Contract.query.filter(or_(*c_filters)).order_by(Contract.created_at.desc()).all()
 
     sq_filters = [ServiceQuotation.customer_id == u.id]
     if variants:
         sq_filters.append(ServiceQuotation.customer_phone.in_(variants))
+    if last10:
+        sq_filters.append(ServiceQuotation.customer_phone.ilike(f"%{last10}%"))
     pending_quotes = (ServiceQuotation.query
                       .filter(or_(*sq_filters),
                               ServiceQuotation.status.in_(["sent", "viewed", "negotiation_requested"]))
@@ -693,6 +699,8 @@ def dashboard():
     enq_filters = [Enquiry.customer_id == u.id]
     if variants:
         enq_filters.append(Enquiry.phone.in_(variants))
+    if last10:
+        enq_filters.append(Enquiry.phone.ilike(f"%{last10}%"))
     enquiries = (Enquiry.query.options(
         joinedload(Enquiry.assigned_to),
         joinedload(Enquiry.quotation),
@@ -2447,9 +2455,13 @@ def api_customer_enquiries():
         return jsonify(ok=True, id=e.id, reference=e.ref_code), 201
 
     variants = _phone_variants(u.phone)
+    clean_p = _clean_phone(u.phone)
+    last10 = clean_p[-10:] if len(clean_p) >= 10 else clean_p
     filters = [Enquiry.customer_id == u.id]
     if variants:
         filters.append(Enquiry.phone.in_(variants))
+    if last10:
+        filters.append(Enquiry.phone.ilike(f"%{last10}%"))
     rows = Enquiry.query.filter(or_(*filters)).order_by(Enquiry.created_at.desc()).all()
     out = []
     for e in rows:
