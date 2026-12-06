@@ -2476,6 +2476,67 @@ def api_customer_enquiries():
     return jsonify(enquiries=out)
 
 
+@api_bp.route("/enquiries/<int:enq_id>")
+@customer_only
+def api_customer_enquiry_detail(enq_id):
+    u = g.current_user
+    e = db.session.get(Enquiry, enq_id)
+    variants = _phone_variants(u.phone)
+    if not e or (e.customer_id != u.id and e.phone not in variants):
+        return jsonify(error="Enquiry not found."), 404
+
+    logs = e.history_logs or []
+    sug_logs = [h for h in logs if h.action == "AMC Suggested to Customer"]
+    resp_logs = [h for h in logs if h.action in ("AMC Recommendation Accepted", "AMC Recommendation Declined", "AMC Price Negotiation Requested")]
+    close_logs = [h for h in logs if h.action == "Enquiry Closed"]
+
+    return jsonify(enquiry={
+        "id": e.id,
+        "reference": e.ref_code,
+        "subject": e.subject or e.service_requirement or "Fire Safety Enquiry",
+        "service_requirement": e.service_requirement,
+        "message": e.message,
+        "address": e.address,
+        "area": e.area,
+        "city": e.city,
+        "status": e.status,
+        "status_label": e.status_label,
+        "created_at": _d(e.created_at),
+        "workflow_steps": e.workflow_steps,
+        "assigned_to": e.assigned_to.name if e.assigned_to else None,
+        "assigned_to_phone": e.assigned_to.phone if e.assigned_to else None,
+        "visit_scheduled_date": _d(e.visit_scheduled_date),
+        "visit_time_slot": e.visit_time_slot,
+        "closure_reason": close_logs[-1].details if close_logs else None,
+        "amc_recommendation": sug_logs[-1].details if sug_logs else None,
+        "amc_responded": bool(resp_logs),
+        "has_contract": bool(e.quotation and e.quotation.contract_id),
+        "quotation": {
+            "id": e.quotation.id,
+            "reference": e.quotation.reference,
+            "grand_total": e.quotation.grand_total,
+            "status_label": e.quotation.status_label,
+        } if e.quotation else None,
+        "repair_visits": [{
+            "id": rv.id,
+            "visit_number": rv.visit_number,
+            "status": rv.status,
+            "technician": rv.technician.name if rv.technician else "Assigned Engineer",
+            "technician_phone": rv.technician.phone if rv.technician else None,
+            "scheduled_date": _d(rv.scheduled_date),
+            "time_slot": rv.time_slot,
+            "notes": rv.notes,
+            "tech_notes": rv.tech_notes,
+        } for rv in (e.repair_visits or [])],
+        "history_logs": [{
+            "id": h.id,
+            "action": h.action,
+            "details": h.details,
+            "created_at": _d(h.created_at),
+        } for h in logs],
+    })
+
+
 @api_bp.route("/enquiries/<int:enq_id>/amc-respond", methods=["POST"])
 @customer_only
 def api_customer_amc_respond(enq_id):
