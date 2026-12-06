@@ -3418,7 +3418,11 @@ def api_ops_health_check_sections():
         {"title": sec_title, "items": [{"key": k, "label": lbl} for k, lbl in qs]}
         for sec_title, qs in HealthCheckReport.SECTIONS
     ]
-    return jsonify(sections=sections)
+    hydrant_items = [
+        {"key": k, "label": lbl, "has_count": bool(hc)}
+        for k, lbl, hc in getattr(HealthCheckReport, "HYDRANT_ITEMS", [])
+    ]
+    return jsonify(sections=sections, hydrant_items=hydrant_items)
 
 
 @api_bp.route("/ops/health-check", methods=["POST"])
@@ -3456,7 +3460,14 @@ def api_ops_health_check_submit():
         except (TypeError, ValueError):
             pass
     r.score = score
-    r.outcome = "issues" if score < 85 and outcome == "ok" else outcome
+    req_outcome = (body.get("outcome") or "").strip()
+    if req_outcome in ("ok", "issues", "critical"):
+        r.outcome = req_outcome
+    else:
+        r.outcome = "issues" if score < 85 and outcome == "ok" else outcome
+    rec_svc = (body.get("recommended_service") or "").strip()
+    if rec_svc and hasattr(r, "recommended_service"):
+        r.recommended_service = rec_svc
     db.session.add(r)
 
     if e:
