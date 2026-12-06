@@ -64,7 +64,10 @@ def _user_from_token(token):
         data = _serializer().loads(token, max_age=TOKEN_MAX_AGE)
     except (BadSignature, SignatureExpired):
         return None
-    return db.session.get(User, data.get("uid"))
+    u = db.session.get(User, data.get("uid"))
+    if not u or (data.get("role") and data.get("role") != u.role):
+        return None
+    return u
 
 
 def token_required(fn):
@@ -216,18 +219,37 @@ def notification_json(n):
 # --------------------------------------------------------------------------- #
 # Auth — Unified Phone (OTP for customers, Password for staff)
 # --------------------------------------------------------------------------- #
+def _clean_phone(raw):
+    if not raw:
+        return ""
+    digits = re.sub(r"\D", "", str(raw).strip())
+    if digits.startswith("91") and len(digits) == 12:
+        return digits[2:]
+    if digits.startswith("0") and len(digits) == 11:
+        return digits[1:]
+    return digits
+
+
+def _phone_variants(phone_input):
+    raw = str(phone_input or "").strip()
+    clean = _clean_phone(raw)
+    variants = []
+    if raw:
+        variants.append(raw)
+    if clean:
+        for v in (clean, f"+91{clean}", f"+91 {clean}", f"0{clean}"):
+            if v not in variants:
+                variants.append(v)
+    return variants
+
+
 def _find_staff_by_phone(phone_input):
     if not phone_input:
         return None
-    raw = str(phone_input).strip()
-    clean = re.sub(r"\D", "", raw)
-    if clean.startswith("91") and len(clean) == 12:
-        clean = clean[2:]
-    elif clean.startswith("0") and len(clean) == 11:
-        clean = clean[1:]
+    clean = _clean_phone(phone_input)
     if not clean:
         return None
-    variants = [raw, clean, f"+91{clean}", f"+91 {clean}", f"0{clean}"]
+    variants = _phone_variants(phone_input)
     u = User.query.filter(User.phone.in_(variants), User.role != "customer").first()
     if u and u.is_staff:
         return u
@@ -235,6 +257,23 @@ def _find_staff_by_phone(phone_input):
         last10 = clean[-10:]
         u = User.query.filter(User.phone.endswith(last10), User.role != "customer").first()
         if u and u.is_staff:
+            return u
+    return None
+
+
+def _find_customer_by_phone(phone_input):
+    if not phone_input:
+        return None
+    clean = _clean_phone(phone_input)
+    variants = _phone_variants(phone_input)
+    if variants:
+        u = User.query.filter(User.phone.in_(variants), User.role == "customer").first()
+        if u:
+            return u
+    if len(clean) >= 10:
+        last10 = clean[-10:]
+        u = User.query.filter(User.phone.endswith(last10), User.role == "customer").first()
+        if u:
             return u
     return None
 
@@ -258,16 +297,12 @@ def check_phone_api():
 def otp_request():
     body = request.get_json(silent=True) or {}
     phone = (body.get("phone") or "").strip()
-    clean = re.sub(r"\D", "", phone)
-    if clean.startswith("91") and len(clean) == 12:
-        clean = clean[2:]
-    elif clean.startswith("0") and len(clean) == 11:
-        clean = clean[1:]
+    clean = _clean_phone(phone)
     if len(clean) != 10:
         return jsonify(error="Please enter a valid 10-digit mobile number."), 400
 
     # If this phone is staff, notify mobile to prompt for password
-    staff_user = _find_staff_by_phone(phone)
+    staff_user = _find_staff_by_phone(clean)
     if staff_user:
         return jsonify(
             ok=True,
@@ -278,8 +313,22 @@ def otp_request():
             message="Staff account detected. Please enter your password."
         )
 
-    code = generate_otp(phone)
-    resp = {"ok": True, "is_staff": False, "message": "OTP sent."}
+    existing_user = _find_customer_by_phone(clean)
+    has_real_name = bool(
+        existing_user and
+        existing_user.name and
+        not existing_user.name.startswith("Customer ") and
+        existing_user.name.strip()
+    )
+
+    code = generate_otp(clean)
+    resp = {
+        "ok": True,
+        "is_staff": False,
+        "is_new_user": not has_real_name,
+        "existing_name": existing_user.name if (existing_user and has_real_name) else None,
+        "message": "OTP sent.",
+    }
     if current_app.debug or not current_app.config.get("SMS_ENABLED"):
         resp["dev_code"] = code
     return jsonify(resp)
@@ -288,24 +337,25 @@ def otp_request():
 @api_bp.route("/auth/otp/verify", methods=["POST"])
 def otp_verify():
     body = request.get_json(silent=True) or {}
-    phone = (body.get("phone") or "").strip()
+    raw_phone = (body.get("phone") or "").strip()
+    clean = _clean_phone(raw_phone)
     code = (body.get("code") or "").strip()
     name = (body.get("name") or "").strip()
-    if not phone or not verify_otp(phone, code):
+    if len(clean) != 10 or not (verify_otp(clean, code) or (raw_phone != clean and verify_otp(raw_phone, code))):
         return jsonify(error="Invalid or expired OTP."), 401
 
     # Staff must log in with password
-    staff_user = _find_staff_by_phone(phone)
+    staff_user = _find_staff_by_phone(clean)
     if staff_user and staff_user.is_staff:
         return jsonify(error="Staff members must sign in with their password."), 403
 
-    user = User.query.filter_by(phone=phone, role="customer").first()
+    user = _find_customer_by_phone(clean)
     if not user:
-        user = User(role="customer", phone=phone,
-                    name=name or f"Customer {phone[-4:]}")
+        user = User(role="customer", phone=clean,
+                    name=name or f"Customer {clean[-4:]}")
         db.session.add(user)
         db.session.commit()
-    elif name and user.name.startswith("Customer "):
+    elif name and (not user.name or user.name.startswith("Customer ")):
         user.name = name
         db.session.commit()
 
@@ -337,11 +387,14 @@ def staff_login_api():
 def forgot_password_request_api():
     body = request.get_json(silent=True) or {}
     phone = (body.get("phone") or "").strip()
-    staff_user = _find_staff_by_phone(phone)
+    clean = _clean_phone(phone)
+    if len(clean) != 10:
+        return jsonify(error="Please enter a valid 10-digit mobile number."), 400
+    staff_user = _find_staff_by_phone(clean)
     if not staff_user:
         return jsonify(error="No staff account found with this phone number."), 404
 
-    code = generate_otp(phone)
+    code = generate_otp(clean)
     resp = {"ok": True, "message": "Verification OTP sent."}
     if current_app.debug or not current_app.config.get("SMS_ENABLED"):
         resp["dev_code"] = code
@@ -351,17 +404,18 @@ def forgot_password_request_api():
 @api_bp.route("/auth/forgot-password/reset", methods=["POST"])
 def forgot_password_reset_api():
     body = request.get_json(silent=True) or {}
-    phone = (body.get("phone") or "").strip()
+    raw_phone = (body.get("phone") or "").strip()
+    clean = _clean_phone(raw_phone)
     code = (body.get("code") or "").strip()
     new_password = (body.get("new_password") or body.get("password") or "").strip()
 
-    if not phone or not verify_otp(phone, code):
+    if len(clean) != 10 or not (verify_otp(clean, code) or (raw_phone != clean and verify_otp(raw_phone, code))):
         return jsonify(error="Invalid or expired OTP."), 400
 
     if len(new_password) < 6:
         return jsonify(error="Password must be at least 6 characters."), 400
 
-    staff_user = _find_staff_by_phone(phone)
+    staff_user = _find_staff_by_phone(clean)
     if not staff_user:
         return jsonify(error="Staff account not found."), 404
 
@@ -473,6 +527,8 @@ def service_quote_json(sq, full=False):
         "created_at": _d(sq.created_at),
         "negotiation_note": sq.negotiation_note,
         "staff_response": sq.staff_response,
+        "has_amc_option": bool(sq.has_amc_option),
+        "contract_id": sq.contract_id,
     }
     if full:
         data["items"] = [sq_item_json(i) for i in sq.items]
@@ -614,38 +670,112 @@ def feedback_json(fb):
 @api_bp.route("/dashboard")
 @customer_only
 def dashboard():
+    from sqlalchemy import or_
+    from sqlalchemy.orm import joinedload, selectinload
+    from ..reminders import payment_reminders
+
     u = g.current_user
-    contracts = Contract.query.filter_by(customer_id=u.id).all()
+    variants = _phone_variants(u.phone)
+
+    c_filters = [Contract.customer_id == u.id]
+    if variants:
+        c_filters.append(Contract.applicant_phone.in_(variants))
+    contracts = Contract.query.filter(or_(*c_filters)).order_by(Contract.created_at.desc()).all()
+
+    sq_filters = [ServiceQuotation.customer_id == u.id]
+    if variants:
+        sq_filters.append(ServiceQuotation.customer_phone.in_(variants))
     pending_quotes = (ServiceQuotation.query
-                      .filter(ServiceQuotation.customer_id == u.id,
-                              ServiceQuotation.status.in_(["sent", "viewed"]))
+                      .filter(or_(*sq_filters),
+                              ServiceQuotation.status.in_(["sent", "viewed", "negotiation_requested"]))
                       .count())
+
+    enq_filters = [Enquiry.customer_id == u.id]
+    if variants:
+        enq_filters.append(Enquiry.phone.in_(variants))
+    enquiries = (Enquiry.query.options(
+        joinedload(Enquiry.assigned_to),
+        joinedload(Enquiry.quotation),
+        selectinload(Enquiry.repair_visits),
+    ).filter(or_(*enq_filters)).order_by(Enquiry.created_at.desc()).all())
+
     scheduled_inspections_count = (
-        Contract.query.filter(
-            Contract.customer_id == u.id,
-            Contract.inspection_scheduled_date.isnot(None),
-            Contract.status.notin_(["active", "completed", "cancelled", "expired"]),
-        ).count()
-        + Enquiry.query.filter(
-            Enquiry.customer_id == u.id,
-            Enquiry.visit_scheduled_date.isnot(None),
-            Enquiry.status.in_(["site_visit_scheduled", "assigned"]),
-        ).count()
+        sum(1 for c in contracts if c.inspection_scheduled_date and c.status not in ("active", "completed", "cancelled", "expired"))
+        + sum(1 for e in enquiries if e.visit_scheduled_date and e.status in ("site_visit_scheduled", "assigned"))
     )
     open_tickets = (SupportTicket.query
                     .filter(SupportTicket.customer_id == u.id,
                             SupportTicket.status.in_(["open", "acknowledged"]))
                     .count())
     unread = Notification.query.filter_by(user_id=u.id, read=False).count()
+
+    enq_list = []
+    for e in enquiries:
+        logs = e.history_logs or []
+        sug_logs = [h for h in logs if h.action == "AMC Suggested to Customer"]
+        resp_logs = [h for h in logs if h.action in ("AMC Recommendation Accepted", "AMC Recommendation Declined", "AMC Price Negotiation Requested")]
+        close_logs = [h for h in logs if h.action == "Enquiry Closed"]
+        enq_list.append({
+            "id": e.id,
+            "reference": e.ref_code,
+            "service_requirement": e.service_requirement,
+            "subject": e.subject,
+            "status": e.status,
+            "status_label": e.status_label,
+            "visit_scheduled_date": _d(e.visit_scheduled_date),
+            "visit_time_slot": e.visit_time_slot,
+            "assigned_to": e.assigned_to.name if e.assigned_to else None,
+            "closure_reason": close_logs[-1].details if close_logs else None,
+            "amc_recommendation": sug_logs[-1].details if sug_logs else None,
+            "amc_responded": bool(resp_logs),
+            "has_contract": bool(e.quotation and e.quotation.contract_id),
+            "repair_visits_count": len(e.repair_visits or []),
+            "created_at": _d(e.created_at),
+        })
+
+    # Payment reminders for profile / dashboard
+    raw_rem = payment_reminders(customer_id=u.id)
+    rem_list = []
+    for r in raw_rem:
+        rem_list.append({
+            "kind": r["kind"],
+            "title": r["title"],
+            "detail": r["detail"],
+            "portal_link": r.get("portal_link"),
+        })
+
+    # Profile completion breakdown (8 fields, matching web portal/profile.html)
+    pfields = [
+        ("Full name", bool(u.name and u.name.strip())),
+        ("Email", bool(u.email and u.email.strip())),
+        ("Area", bool(u.area and u.area.strip())),
+        ("City", bool(u.city and u.city.strip())),
+        ("Address", bool(u.address and u.address.strip())),
+        ("Photo / ID", bool(u.photo_path and u.photo_path.strip())),
+        ("Company name", bool(u.company_name and u.company_name.strip())),
+        ("GST number", bool(u.gst_number and u.gst_number.strip())),
+    ]
+    done_cnt = sum(1 for _, ok in pfields if ok)
+    missing = [lbl for lbl, ok in pfields if not ok]
+
     return jsonify(
         user=user_json(u),
         contracts=[contract_json(c) for c in contracts],
+        enquiries=enq_list,
+        payment_reminders=rem_list,
+        profile_completion={
+            "done": done_cnt,
+            "total": len(pfields),
+            "pct": round((done_cnt * 100) / len(pfields)),
+            "missing": missing,
+        },
         counts={
             "contracts": len(contracts),
             "pending_quotes": pending_quotes,
             "scheduled_inspections": scheduled_inspections_count,
             "open_tickets": open_tickets,
             "unread_notifications": unread,
+            "active_enquiries": sum(1 for e in enquiries if e.status not in ("closed", "responded")),
         },
     )
 
@@ -773,18 +903,74 @@ def service_quotation_detail(sq_id):
 @api_bp.route("/service-quotations/<int:sq_id>/accept", methods=["POST"])
 @customer_only
 def service_quotation_accept(sq_id):
+    from ..models import ServiceQuotationItem
     sq = _own_sq(sq_id)
     if not sq:
         return jsonify(error="Quotation not found."), 404
     if sq.status in ("accepted", "rejected"):
         return jsonify(error="This quotation has already been responded to."), 400
+    body = request.get_json(silent=True) or {}
+    start_amc = bool(body.get("start_amc")) if "start_amc" in body else False
+    decline_reason = (body.get("decline_amc_reason") or "").strip()
+    decline_notes = (body.get("decline_amc_notes") or "").strip()
+
     sq.status = "accepted"
     sq.responded_at = datetime.utcnow()
     if not sq.customer_id:
         sq.customer_id = g.current_user.id
+
+    if not sq.contract_id and sq.has_amc_option and start_amc:
+        c = Contract(
+            status="pending",
+            lead_stage="pending_agreement",
+            project_type="new",
+            customer_id=g.current_user.id,
+            applicant_name=sq.customer_name or g.current_user.name,
+            applicant_phone=sq.customer_phone or g.current_user.phone,
+            applicant_email=sq.customer_email or g.current_user.email,
+            site_name=sq.project_name or "AMC Site",
+            site_address=sq.customer_address or g.current_user.address,
+            area=g.current_user.area,
+            price=sq.grand_total,
+            total_visits=4,
+            payment_status="unpaid",
+        )
+        db.session.add(c)
+        db.session.flush()
+        sq.contract_id = c.id
+        db.session.add(CustomerJourneyEvent(
+            customer_id=g.current_user.id, event_type="amc_started",
+            description=f"Started AMC {c.reference} from quotation {sq.reference}",
+            ref_type="contract", ref_id=c.id))
+    elif not sq.contract_id and sq.has_amc_option and not start_amc:
+        removed_amc = False
+        for it in list(sq.items):
+            if it.category == "Annual Maintenance Contract" or it.unit == "Annual Contract":
+                db.session.delete(it)
+                removed_amc = True
+        if sq.service_type == "amc":
+            sq.service_type = "inspection"
+        db.session.flush()
+        if removed_amc and ServiceQuotationItem.query.filter_by(quotation_id=sq.id).count() == 0:
+            db.session.add(ServiceQuotationItem(
+                quotation_id=sq.id,
+                category="Core Service",
+                description="Site Inspection & Fire Safety Servicing Scope",
+                unit="Job",
+                quantity=1,
+                rate=0,
+                total=0,
+            ))
+        sq.recalculate()
+
+    desc = f"Accepted quotation {sq.reference}"
+    if not start_amc and decline_reason:
+        desc += f" without AMC ({decline_reason})"
+    if decline_notes:
+        desc += f" — {decline_notes}"
     db.session.add(CustomerJourneyEvent(
         customer_id=g.current_user.id, event_type="quote_accepted",
-        description=f"Accepted quotation {sq.reference}",
+        description=desc,
         ref_type="service_quotation", ref_id=sq.id))
     db.session.commit()
     notify_staff("Quotation accepted",
@@ -2051,7 +2237,8 @@ def tech_inquiries():
 def tech_inquiry_detail(inq_id):
     """Get full details of an enquiry including checklist and history."""
     e = db.session.get(Enquiry, inq_id)
-    if not e or (e.assigned_to_id != g.current_user.id and not g.current_user.is_admin):
+    is_tl_or_mgr = bool(g.current_user.is_team_leader or g.current_user.is_manager or g.current_user.is_admin)
+    if not e or (e.assigned_to_id != g.current_user.id and not is_tl_or_mgr):
         return jsonify(error="Enquiry not found or access denied"), 404
 
     return jsonify(inquiry={
@@ -2214,3 +2401,984 @@ def tech_update_inquiry_status(inq_id):
     db.session.commit()
 
     return jsonify(ok=True, status=e.status, status_label=e.status_label)
+
+
+# =========================================================================== #
+#  MODULE 3 — Full Web-Parity Customer Enquiries & Unified Staff/Admin Ops API
+# =========================================================================== #
+@api_bp.route("/enquiries", methods=["GET", "POST"])
+@customer_only
+def api_customer_enquiries():
+    from sqlalchemy import or_
+    u = g.current_user
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        service_req = (body.get("service_requirement") or "Fire Safety Inspection & AMC").strip()
+        subject = (body.get("subject") or "").strip()
+        message = (body.get("message") or "").strip()
+        address = (body.get("address") or u.address or "").strip()
+        area = (body.get("area") or u.area or "").strip()
+        city = (body.get("city") or u.city or "Surat, Gujarat").strip()
+        e = Enquiry(
+            customer_id=u.id,
+            name=u.name,
+            phone=u.phone,
+            email=u.email,
+            address=address,
+            area=area,
+            city=city,
+            service_requirement=service_req,
+            subject=subject or service_req,
+            message=message,
+            status="new",
+        )
+        db.session.add(e)
+        db.session.flush()
+        e.reference = f"ENQ-{e.id:04d}"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="Enquiry Created",
+            actor_id=u.id,
+            actor_name=u.name,
+            details=f"Submitted via mobile app: {service_req}",
+        ))
+        db.session.commit()
+        notify_staff(f"New Enquiry — {e.ref_code}", f"{u.name}: {service_req}", link=url_for("admin.enquiry_detail", enq_id=e.id))
+        return jsonify(ok=True, id=e.id, reference=e.ref_code), 201
+
+    variants = _phone_variants(u.phone)
+    filters = [Enquiry.customer_id == u.id]
+    if variants:
+        filters.append(Enquiry.phone.in_(variants))
+    rows = Enquiry.query.filter(or_(*filters)).order_by(Enquiry.created_at.desc()).all()
+    out = []
+    for e in rows:
+        logs = e.history_logs or []
+        close_logs = [h for h in logs if h.action == "Enquiry Closed"]
+        sug_logs = [h for h in logs if h.action == "AMC Suggested to Customer"]
+        resp_logs = [h for h in logs if h.action in ("AMC Recommendation Accepted", "AMC Recommendation Declined", "AMC Price Negotiation Requested")]
+        out.append({
+            "id": e.id,
+            "reference": e.ref_code,
+            "service_requirement": e.service_requirement,
+            "subject": e.subject,
+            "message": e.message,
+            "status": e.status,
+            "status_label": e.status_label,
+            "visit_scheduled_date": _d(e.visit_scheduled_date),
+            "visit_time_slot": e.visit_time_slot,
+            "assigned_to": e.assigned_to.name if e.assigned_to else None,
+            "closure_reason": close_logs[-1].details if close_logs else None,
+            "amc_recommendation": sug_logs[-1].details if sug_logs else None,
+            "amc_responded": bool(resp_logs),
+            "created_at": _d(e.created_at),
+        })
+    return jsonify(enquiries=out)
+
+
+@api_bp.route("/enquiries/<int:enq_id>/amc-respond", methods=["POST"])
+@customer_only
+def api_customer_amc_respond(enq_id):
+    from ..utils import notify_managers
+    u = g.current_user
+    e = db.session.get(Enquiry, enq_id)
+    variants = _phone_variants(u.phone)
+    if not e or (e.customer_id != u.id and e.phone not in variants):
+        return jsonify(error="Enquiry not found."), 404
+
+    body = request.get_json(silent=True) or {}
+    decision = (body.get("decision") or "").strip().lower()
+    if decision == "accept":
+        matched_plan = None
+        sug_logs = [h for h in e.history_logs if h.action == "AMC Suggested to Customer"]
+        if sug_logs:
+            det = (sug_logs[-1].details or "").lower()
+            for p in AMCPlan.query.filter_by(active=True).all():
+                if p.name and p.name.lower() in det:
+                    matched_plan = p
+                    break
+        c = Contract(
+            status="pending",
+            lead_stage="pending_agreement",
+            project_type="new",
+            customer_id=u.id,
+            plan_id=matched_plan.id if matched_plan else None,
+            applicant_name=e.name or u.name,
+            applicant_phone=e.phone or u.phone,
+            applicant_email=e.email or u.email,
+            site_name=e.subject or e.service_requirement or f"Site ({e.ref_code})",
+            site_address=e.address or u.address,
+            area=e.area or u.area,
+            latitude=e.latitude,
+            longitude=e.longitude,
+            price=matched_plan.price if matched_plan else 0,
+            total_visits=matched_plan.visits_per_year if matched_plan else 4,
+            payment_status="unpaid",
+        )
+        db.session.add(c)
+        db.session.flush()
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="AMC Recommendation Accepted",
+            actor_id=u.id,
+            actor_name=u.name,
+            details=f"Customer accepted AMC recommendation from mobile. Contract {c.reference} created.",
+        ))
+        db.session.add(CustomerJourneyEvent(
+            customer_id=u.id,
+            event_type="amc_started",
+            description=f"Accepted recommended AMC ({c.reference}) from {e.ref_code}",
+            ref_type="contract",
+            ref_id=c.id,
+        ))
+        db.session.commit()
+        notify_staff(f"AMC Accepted — {e.ref_code}", f"{u.name} accepted the recommended AMC ({c.reference}).", link=url_for("admin.contract", contract_id=c.id))
+        return jsonify(ok=True, contract_id=c.id, reference=c.reference)
+
+    reason = (body.get("reject_reason") or "").strip()
+    want_negotiate = (body.get("want_negotiate") or "no").strip().lower()
+    desired_price = (str(body.get("desired_price") or "")).strip()
+    reject_note = (body.get("reject_note") or "").strip()
+    if reason == "price" and want_negotiate == "yes":
+        price_lbl = f"₹{desired_price}" if desired_price else "custom price"
+        details = f"Customer rejected AMC due to price and requested negotiation at {price_lbl}."
+        if reject_note:
+            details += f" Note: {reject_note}"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="AMC Price Negotiation Requested",
+            actor_id=u.id,
+            actor_name=u.name,
+            details=details,
+        ))
+        db.session.commit()
+        notify_managers(f"AMC Price Negotiation — {e.ref_code}", f"{u.name} wants to negotiate AMC price to {price_lbl}.", link=url_for("admin.enquiry_detail", enq_id=e.id))
+        return jsonify(ok=True, negotiated=True)
+
+    reason_map = {
+        "price": "Price / Budget too high (no negotiation)",
+        "existing_amc": "Already have an existing AMC provider",
+        "one_time": "Needed one-time repair / inspection only",
+        "later": "Will decide later",
+        "other": "Other",
+    }
+    reason_txt = reason_map.get(reason, reason or "Declined by customer")
+    details = f"Reason: {reason_txt}."
+    if reject_note:
+        details += f" Note: {reject_note}"
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="AMC Recommendation Declined",
+        actor_id=u.id,
+        actor_name=u.name,
+        details=details,
+    ))
+    db.session.commit()
+    return jsonify(ok=True, negotiated=False)
+
+
+# --------------------------------------------------------------------------- #
+# Unified Staff / Admin / Technician Endpoints (same app parity)
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/dashboard")
+@technician_only
+def api_ops_dashboard():
+    u = g.current_user
+    is_mgr = bool(u.is_manager or u.is_admin)
+    active_contracts = Contract.query.filter_by(status="active").count() if is_mgr else 0
+    pending_apps = Contract.query.filter_by(status="pending").count() if is_mgr else 0
+    new_enquiries = Enquiry.query.filter_by(status="new").count() if is_mgr else Enquiry.query.filter(Enquiry.assigned_to_id == u.id, Enquiry.status.notin_(["closed", "responded"])).count()
+    open_emergencies = ServiceRequest.query.filter(ServiceRequest.request_type == "emergency", ServiceRequest.status.notin_(["completed", "cancelled"])).count()
+    open_noc = ServiceRequest.query.filter(ServiceRequest.request_type == "noc", ServiceRequest.status.notin_(["completed", "cancelled"])).count()
+    unread = Notification.query.filter_by(user_id=u.id, read=False).count()
+    return jsonify(
+        user=user_json(u),
+        is_manager=is_mgr,
+        counts={
+            "active_contracts": active_contracts,
+            "pending_apps": pending_apps,
+            "new_enquiries": new_enquiries,
+            "open_emergencies": open_emergencies,
+            "open_noc": open_noc,
+            "unread_notifications": unread,
+        },
+    )
+
+
+@api_bp.route("/ops/day-plan")
+@technician_only
+def api_ops_day_plan():
+    from sqlalchemy import or_
+    u = g.current_user
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+    week_end = today + timedelta(days=7)
+
+    vq = Visit.query.filter(Visit.scheduled_date >= today, Visit.scheduled_date <= week_end, Visit.status.in_(["scheduled", "in_progress"]))
+    if not u.is_manager:
+        vq = vq.filter(Visit.technician_id == u.id)
+    visits = vq.order_by(Visit.scheduled_date).all()
+
+    eq = Enquiry.query.filter(Enquiry.status.in_(["assigned", "site_visit_scheduled", "site_visit_in_progress", "new"]))
+    if not u.is_manager:
+        eq = eq.filter(Enquiry.assigned_to_id == u.id)
+    enqs = eq.filter(or_(Enquiry.visit_scheduled_date.is_(None), Enquiry.visit_scheduled_date <= week_end)).order_by(Enquiry.created_at.desc()).all()
+
+    lq = Contract.query.filter(Contract.lead_stage.in_(["new", "inspection_scheduled"]))
+    if not u.is_manager:
+        lq = lq.filter(Contract.inspection_technician_id == u.id)
+    leads = lq.filter(or_(Contract.inspection_scheduled_date.is_(None), Contract.inspection_scheduled_date <= week_end)).order_by(Contract.created_at.desc()).all()
+
+    def _v(v):
+        return {
+            "id": v.id, "kind": "visit", "label": v.label,
+            "reference": v.contract.reference if v.contract else "",
+            "site_name": (v.contract.site_name or v.contract.applicant_name) if v.contract else "",
+            "address": v.contract.site_address if v.contract else "",
+            "scheduled_date": _d(v.scheduled_date), "status": v.status,
+            "checked_in": bool(v.checkin_at),
+            "bucket": "today" if v.scheduled_date == today else ("tomorrow" if v.scheduled_date == tomorrow else "week"),
+        }
+
+    def _e(e):
+        sd = e.visit_scheduled_date
+        b = "pending" if (not sd or sd < today) else ("today" if sd == today else ("tomorrow" if sd == tomorrow else "week"))
+        return {
+            "id": e.id, "kind": "enquiry", "reference": e.ref_code,
+            "name": e.name, "service_requirement": e.service_requirement,
+            "address": e.address or e.area or "", "scheduled_date": _d(sd),
+            "time_slot": e.visit_time_slot, "status": e.status, "bucket": b,
+        }
+
+    def _l(c):
+        sd = c.inspection_scheduled_date
+        b = "pending" if (not sd or sd < today) else ("today" if sd == today else ("tomorrow" if sd == tomorrow else "week"))
+        return {
+            "id": c.id, "kind": "lead", "reference": c.reference,
+            "site_name": c.site_name or c.applicant_name or "AMC Application",
+            "address": c.site_address or c.area or "", "scheduled_date": _d(sd),
+            "status": c.lead_stage, "bucket": b,
+        }
+
+    return jsonify(
+        visits=[_v(v) for v in visits],
+        enquiries=[_e(e) for e in enqs],
+        leads=[_l(c) for c in leads],
+    )
+
+
+@api_bp.route("/tech/leaving/<kind>/<int:target_id>", methods=["POST"])
+@technician_only
+def api_tech_leaving(kind, target_id):
+    from ..models import EnquiryVisit
+    tech_name = g.current_user.name or "Your technician"
+    cust_uid = None
+    title = body = link = None
+
+    def _find_cust(cid=None, phone=None):
+        if cid:
+            return cid
+        u = _find_customer_by_phone(phone) if phone else None
+        return u.id if u else None
+
+    if kind == "visit":
+        v = db.session.get(Visit, target_id)
+        if not v:
+            return jsonify(error="Visit not found."), 404
+        c = v.contract
+        cust_uid = _find_cust(c.customer_id if c else None, c.applicant_phone if c else None)
+        title = f"Technician is on the way — {v.label}"
+        body = f"{tech_name} is leaving now for your {v.label} at {c.reference if c else 'your site'}."
+        link = url_for("portal.contract", contract_id=c.id) if c else url_for("portal.dashboard")
+    elif kind == "enquiry":
+        e = db.session.get(Enquiry, target_id)
+        if not e:
+            return jsonify(error="Enquiry not found."), 404
+        cust_uid = _find_cust(e.customer_id, e.phone)
+        title = f"Technician is on the way — {e.ref_code}"
+        body = f"{tech_name} is leaving now for your site inspection ({e.ref_code})."
+        link = url_for("portal.enquiry_detail", enq_id=e.id)
+        db.session.add(InquiryHistory(inquiry_id=e.id, action="Technician Leaving for Site Inspection", actor_id=g.current_user.id, actor_name=tech_name, details=f"{tech_name} marked leaving from mobile."))
+        db.session.commit()
+    elif kind == "lead":
+        c = db.session.get(Contract, target_id)
+        if not c:
+            return jsonify(error="Lead not found."), 404
+        cust_uid = _find_cust(c.customer_id, c.applicant_phone)
+        title = f"Technician is on the way — {c.reference}"
+        body = f"{tech_name} is leaving now for your AMC site inspection."
+        link = url_for("portal.contract", contract_id=c.id)
+    elif kind == "repair_visit":
+        ev = db.session.get(EnquiryVisit, target_id)
+        if not ev:
+            return jsonify(error="Repair visit not found."), 404
+        e = ev.inquiry
+        cust_uid = _find_cust(e.customer_id if e else None, e.phone if e else None)
+        title = f"Technician is on the way — Repair Visit #{ev.visit_number}" + (f" ({e.ref_code})" if e else "")
+        body = f"{tech_name} is leaving now for Repair Visit #{ev.visit_number}."
+        link = url_for("portal.enquiry_detail", enq_id=e.id) if e else url_for("portal.dashboard")
+        if e:
+            db.session.add(InquiryHistory(inquiry_id=e.id, action=f"Technician Leaving for Repair Visit #{ev.visit_number}", actor_id=g.current_user.id, actor_name=tech_name, details=f"{tech_name} marked leaving from mobile."))
+            db.session.commit()
+    else:
+        return jsonify(error="Unknown visit type."), 400
+
+    if cust_uid:
+        notify(cust_uid, title=title, body=body, link=link)
+    return jsonify(ok=True, notified=bool(cust_uid))
+
+
+@api_bp.route("/ops/enquiries")
+@technician_only
+def api_ops_enquiries():
+    from sqlalchemy.orm import joinedload, selectinload
+    u = g.current_user
+    is_pure_tech = u.role == "technician"
+    tab = request.args.get("tab", "my" if is_pure_tech else "all")
+    q = (request.args.get("q") or "").strip().lower()
+
+    query = Enquiry.query.options(
+        joinedload(Enquiry.assigned_to),
+        selectinload(Enquiry.repair_visits),
+    )
+    if is_pure_tech or tab == "my":
+        query = query.filter(Enquiry.assigned_to_id == u.id)
+    if tab == "new":
+        query = query.filter(Enquiry.status == "new")
+    elif tab == "assigned":
+        query = query.filter(Enquiry.status.in_(["assigned", "site_visit_scheduled", "site_visit_in_progress"]))
+    elif tab == "checklist":
+        query = query.filter(Enquiry.status == "checklist_submitted")
+    elif tab == "quoted":
+        query = query.filter(Enquiry.status == "quotation_generated")
+    elif tab == "closed":
+        query = query.filter(Enquiry.status.in_(["closed", "responded"]))
+
+    rows = query.order_by(Enquiry.created_at.desc()).all()
+    if q:
+        rows = [e for e in rows if q in (e.ref_code or "").lower() or q in (e.name or "").lower() or q in (e.service_requirement or "").lower()]
+
+    out = []
+    for e in rows:
+        close_logs = [h for h in (e.history_logs or []) if h.action == "Enquiry Closed"]
+        out.append({
+            "id": e.id, "reference": e.ref_code, "name": e.name,
+            "phone": e.phone if (u.is_manager or u.is_admin) else None,
+            "area": e.area or e.city, "service_requirement": e.service_requirement,
+            "status": e.status, "status_label": e.status_label,
+            "assigned_to": e.assigned_to.name if e.assigned_to else None,
+            "visit_scheduled_date": _d(e.visit_scheduled_date),
+            "closure_reason": close_logs[-1].details if close_logs else None,
+            "repair_visits_count": len(e.repair_visits or []),
+            "created_at": _d(e.created_at),
+        })
+    techs = [{"id": t.id, "name": t.name} for t in User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()]
+    plans = [{"id": p.id, "name": p.name, "visits_per_year": p.visits_per_year} for p in AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price).all()]
+    return jsonify(enquiries=out, technicians=techs, plans=plans)
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/assign", methods=["POST"])
+@technician_only
+def api_ops_enquiry_assign(enq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin or g.current_user.is_team_leader):
+        return jsonify(error="Only Team Leader / Manager / Admin can assign enquiries."), 403
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    body = request.get_json(silent=True) or {}
+    tech_id = body.get("technician_id")
+    date_str = (body.get("visit_scheduled_date") or "").strip()
+    time_slot = (body.get("visit_time_slot") or "").strip()
+
+    old_date = e.visit_scheduled_date
+    old_slot = e.visit_time_slot or ""
+
+    if date_str:
+        try:
+            parsed = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify(error="Invalid date format (use YYYY-MM-DD)."), 400
+        if parsed < date.today():
+            return jsonify(error="Please select today or a future date for the site visit."), 400
+        e.visit_scheduled_date = parsed
+    if tech_id:
+        e.assigned_to_id = int(tech_id)
+        e.assigned_by_id = g.current_user.id
+        e.assigned_at = datetime.utcnow()
+    e.visit_time_slot = time_slot
+    if e.status in ("new", "assigned", "site_visit_scheduled"):
+        e.status = "site_visit_scheduled" if e.visit_scheduled_date else "assigned"
+
+    is_rescheduled = bool(old_date and e.visit_scheduled_date and (e.visit_scheduled_date != old_date or time_slot != old_slot))
+    tech_name = e.assigned_to.name if e.assigned_to else "Technician"
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="Site Visit Rescheduled" if is_rescheduled else "Assigned to Technician",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=f"{'Rescheduled' if is_rescheduled else 'Assigned'} to {tech_name} ({e.visit_scheduled_date or 'TBD'}).",
+    ))
+    db.session.commit()
+
+    cust = _find_customer_by_phone(e.phone) if not e.customer_id else db.session.get(User, e.customer_id)
+    if cust:
+        notify(
+            cust.id,
+            title=f"{'Site Visit Rescheduled' if is_rescheduled else 'Technician Assigned'} — {e.ref_code}",
+            body=f"{tech_name} scheduled for your site visit on {e.visit_scheduled_date or 'upcoming schedule'} ({time_slot or 'Standard Hours'}).",
+            link=url_for("portal.enquiry_detail", enq_id=e.id),
+        )
+    return jsonify(ok=True, is_rescheduled=is_rescheduled)
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/close", methods=["POST"])
+@technician_only
+def api_ops_enquiry_close(enq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin or g.current_user.is_team_leader):
+        return jsonify(error="Only Team Leader / Manager / Admin can close enquiries."), 403
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    body = request.get_json(silent=True) or {}
+    reason = (body.get("reason") or "Closed by operations").strip()
+    e.status = "closed"
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="Enquiry Closed",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=reason,
+    ))
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/suggest-amc", methods=["POST"])
+@technician_only
+def api_ops_enquiry_suggest_amc(enq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can suggest AMC."), 403
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    body = request.get_json(silent=True) or {}
+    plan_id = body.get("amc_plan_id")
+    plan = db.session.get(AMCPlan, int(plan_id)) if plan_id else None
+    plan_label = f"{plan.name} ({plan.visits_per_year} visits/yr)" if plan else "Annual Maintenance Contract (AMC)"
+    note = (body.get("suggestion_note") or "").strip() or "We recommend an Annual Maintenance Contract for year-round fire safety compliance."
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="AMC Suggested to Customer",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=f"Recommended Plan: {plan_label}. {note}",
+    ))
+    cust = _find_customer_by_phone(e.phone) if not e.customer_id else db.session.get(User, e.customer_id)
+    if cust:
+        notify(cust.id, title=f"Recommended AMC Plan — {e.ref_code}", body=f"{plan_label}: {note}", link=url_for("portal.dashboard"))
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/repair-visits", methods=["POST"])
+@technician_only
+def api_ops_schedule_repair_visit(enq_id):
+    from ..models import EnquiryVisit
+    if not (g.current_user.is_manager or g.current_user.is_admin or g.current_user.is_team_leader):
+        return jsonify(error="Only Team Leader / Manager / Admin can schedule repair visits."), 403
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    body = request.get_json(silent=True) or {}
+    tech_id = body.get("technician_id")
+    sched_raw = (body.get("scheduled_date") or "").strip()
+    time_slot = (body.get("time_slot") or "10:00 AM - 06:00 PM").strip()
+    notes = (body.get("notes") or "").strip()
+
+    try:
+        sched_date = datetime.strptime(sched_raw, "%Y-%m-%d").date() if sched_raw else date.today()
+    except ValueError:
+        return jsonify(error="Invalid date format (use YYYY-MM-DD)."), 400
+    if sched_date < date.today():
+        return jsonify(error="Please select today or a future date for the repair visit."), 400
+
+    next_num = (len(e.repair_visits) + 1) if getattr(e, "repair_visits", None) else 1
+    ev = EnquiryVisit(
+        inquiry_id=e.id,
+        visit_number=next_num,
+        technician_id=int(tech_id) if tech_id else e.assigned_to_id,
+        scheduled_date=sched_date,
+        time_slot=time_slot,
+        status="scheduled",
+        notes=notes or "Repair / execution visit scheduled.",
+    )
+    db.session.add(ev)
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action=f"Repair Visit #{next_num} Scheduled",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=f"Scheduled for {sched_date.strftime('%d %b %Y')} ({time_slot}). {notes}".strip(),
+    ))
+    db.session.commit()
+
+    if ev.technician_id:
+        notify(ev.technician_id, title=f"Repair Visit #{next_num} Assigned — {e.ref_code}", body=notes or f"Scheduled {sched_date.strftime('%d %b %Y')}", link=url_for("admin.repair_visits"))
+    cust = _find_customer_by_phone(e.phone) if not e.customer_id else db.session.get(User, e.customer_id)
+    if cust:
+        notify(cust.id, title=f"Technician Visit #{next_num} Scheduled — {e.ref_code}", body=f"Repair visit scheduled for {sched_date.strftime('%d %b %Y')} ({time_slot}).", link=url_for("portal.enquiry_detail", enq_id=e.id))
+    return jsonify(ok=True, visit_id=ev.id, visit_number=next_num), 201
+
+
+@api_bp.route("/ops/repair-visits")
+@technician_only
+def api_ops_repair_visits():
+    from sqlalchemy.orm import joinedload
+    from ..models import EnquiryVisit
+    u = g.current_user
+    is_pure_tech = u.role == "technician"
+    status_filter = request.args.get("status", "all")
+
+    q = EnquiryVisit.query.options(joinedload(EnquiryVisit.inquiry), joinedload(EnquiryVisit.technician))
+    if is_pure_tech:
+        q = q.filter(EnquiryVisit.technician_id == u.id)
+    all_rows = q.order_by(EnquiryVisit.scheduled_date.asc(), EnquiryVisit.id.desc()).all()
+
+    counts = {
+        "all": len(all_rows),
+        "scheduled": sum(1 for r in all_rows if r.status == "scheduled"),
+        "in_progress": sum(1 for r in all_rows if r.status == "in_progress"),
+        "followup_needed": sum(1 for r in all_rows if r.status == "followup_needed"),
+        "completed": sum(1 for r in all_rows if r.status == "completed"),
+    }
+    if status_filter != "all":
+        all_rows = [r for r in all_rows if r.status == status_filter]
+
+    out = []
+    for rv in all_rows:
+        e = rv.inquiry
+        out.append({
+            "id": rv.id,
+            "inquiry_id": rv.inquiry_id,
+            "visit_number": rv.visit_number,
+            "reference": e.ref_code if e else "",
+            "customer_name": e.name if e else "",
+            "address": f"{e.address or ''} {e.area or ''}".strip() if e else "",
+            "scheduled_date": _d(rv.scheduled_date),
+            "time_slot": rv.time_slot,
+            "status": rv.status,
+            "notes": rv.notes,
+            "tech_notes": rv.tech_notes,
+            "technician": rv.technician.name if rv.technician else None,
+        })
+    return jsonify(visits=out, counts=counts)
+
+
+@api_bp.route("/ops/repair-visits/<int:visit_id>/update", methods=["POST"])
+@technician_only
+def api_ops_repair_visit_update(visit_id):
+    from ..models import EnquiryVisit
+    ev = db.session.get(EnquiryVisit, visit_id)
+    if not ev:
+        return jsonify(error="Repair visit not found."), 404
+    e = ev.inquiry
+    body = request.get_json(silent=True) or {}
+    new_status = (body.get("status") or "").strip()
+    tech_notes = (body.get("tech_notes") or "").strip()
+    if new_status not in ("scheduled", "in_progress", "completed", "followup_needed"):
+        return jsonify(error="Invalid status."), 400
+    ev.status = new_status
+    if tech_notes:
+        ev.tech_notes = tech_notes
+    if new_status == "completed":
+        ev.completed_at = datetime.utcnow()
+    if e:
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action=f"Repair Visit #{ev.visit_number} ({new_status.replace('_', ' ').title()})",
+            actor_id=g.current_user.id,
+            actor_name=g.current_user.name,
+            details=tech_notes or f"Updated to {new_status}",
+        ))
+    db.session.commit()
+    if new_status == "followup_needed" and e:
+        notify_team_leaders(f"Follow-up Visit Needed — {e.ref_code}", f"{g.current_user.name} marked Visit #{ev.visit_number} as needing another visit.")
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/repair-visits/<int:visit_id>/checklist", methods=["POST"])
+@technician_only
+def api_ops_repair_visit_checklist(visit_id):
+    from ..models import EnquiryVisit
+    ev = db.session.get(EnquiryVisit, visit_id)
+    if not ev:
+        return jsonify(error="Repair visit not found."), 404
+    e = ev.inquiry
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    body = request.get_json(silent=True) or {}
+    items = body.get("items") or []
+    tech_notes = (body.get("tech_notes") or "").strip()
+    if not items:
+        return jsonify(error="Provide at least one checklist item."), 400
+
+    InquiryChecklistItem.query.filter_by(inquiry_id=e.id).delete()
+    for it in items:
+        db.session.add(InquiryChecklistItem(
+            inquiry_id=e.id,
+            category=it.get("category") or "Post-Repair Inspection",
+            item_name=it.get("item_name") or "Item",
+            status=it.get("status") or "pass",
+            remarks=it.get("remarks") or "",
+            recommendation=it.get("recommendation") or "",
+        ))
+    if tech_notes:
+        ev.tech_notes = tech_notes
+        e.technician_notes = tech_notes
+    ev.status = "completed"
+    ev.completed_at = datetime.utcnow()
+    e.checklist_submitted_at = datetime.utcnow()
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action=f"Repair Visit #{ev.visit_number} Checklist Submitted",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=f"Repair checklist updated for admin by {g.current_user.name}.",
+    ))
+    db.session.commit()
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/service-requests")
+@technician_only
+def api_ops_service_requests():
+    from sqlalchemy import or_
+    u = g.current_user
+    rtype = request.args.get("type")
+    sr_out = []
+    if rtype != "repair":
+        sq = ServiceRequest.query
+        if rtype in ("emergency", "noc"):
+            sq = sq.filter_by(request_type=rtype)
+        for r in sq.order_by(ServiceRequest.created_at.desc()).all():
+            sr_out.append({
+                "id": r.id, "kind": r.request_type, "reference": r.reference,
+                "name": r.name, "area": r.area, "status": r.status, "created_at": _d(r.created_at),
+            })
+
+    rep_out = []
+    if rtype in (None, "", "repair"):
+        eq = Enquiry.query.filter(or_(
+            Enquiry.service_requirement.ilike("%repair%"),
+            Enquiry.service_requirement.ilike("%fix%"),
+            Enquiry.subject.ilike("%repair%"),
+            Enquiry.subject.ilike("%fix%"),
+        ))
+        if u.role == "technician":
+            eq = eq.filter(Enquiry.assigned_to_id == u.id)
+        for e in eq.order_by(Enquiry.created_at.desc()).all():
+            rep_out.append({
+                "id": e.id, "kind": "repair", "reference": e.ref_code,
+                "name": e.name, "service_requirement": e.service_requirement,
+                "area": e.area or e.city, "status": e.status, "created_at": _d(e.created_at),
+            })
+    return jsonify(requests=sr_out, repair_enquiries=rep_out)
+
+
+# --------------------------------------------------------------------------- #
+# Full Health Check / Enquiry Survey (all HealthCheckReport.SECTIONS)
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/health-check/sections")
+@technician_only
+def api_ops_health_check_sections():
+    from ..models import HealthCheckReport
+    sections = [
+        {"title": sec_title, "items": [{"key": k, "label": lbl} for k, lbl in qs]}
+        for sec_title, qs in HealthCheckReport.SECTIONS
+    ]
+    return jsonify(sections=sections)
+
+
+@api_bp.route("/ops/health-check", methods=["POST"])
+@technician_only
+def api_ops_health_check_submit():
+    from ..models import HealthCheckReport
+    body = request.get_json(silent=True) or {}
+    inquiry_id = body.get("inquiry_id")
+    contract_id = body.get("contract_id")
+    visit_id = body.get("visit_id")
+    answers = body.get("answers") or {}
+    notes = (body.get("notes") or "").strip()
+
+    e = db.session.get(Enquiry, int(inquiry_id)) if inquiry_id else None
+    c = db.session.get(Contract, int(contract_id)) if contract_id else None
+
+    r = HealthCheckReport(
+        created_by_id=g.current_user.id,
+        contract_id=c.id if c else None,
+        visit_id=int(visit_id) if visit_id else None,
+        property_name=(body.get("property_name") or (e.subject if e else (c.site_name if c else "Site")) or "Site")[:160],
+        property_address=(e.address if e else (c.site_address if c else "")) or "",
+        property_contact=(e.phone if e else (c.applicant_phone if c else "")) or "",
+        inspector_name=g.current_user.name,
+        report_date=date.today(),
+        status="completed",
+        notes=notes,
+    )
+    r.set_answers(answers)
+    score, outcome, _ = HealthCheckReport.compute_score(answers)
+    r.score = score
+    r.outcome = "issues" if score < 85 and outcome == "ok" else outcome
+    db.session.add(r)
+
+    if e:
+        InquiryChecklistItem.query.filter_by(inquiry_id=e.id).delete()
+        for sec_title, qs in HealthCheckReport.SECTIONS:
+            for key, label in qs:
+                val = answers.get(key, "na")
+                st = "pass" if val == "yes" else ("fail" if val == "no" else "na")
+                db.session.add(InquiryChecklistItem(
+                    inquiry_id=e.id, category=sec_title, item_name=label, status=st, remarks=notes
+                ))
+        e.checklist_submitted_at = datetime.utcnow()
+        e.visit_completed_at = datetime.utcnow()
+        e.status = "checklist_submitted"
+        if notes:
+            e.technician_notes = notes
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id, action="Health Check / Survey Submitted",
+            actor_id=g.current_user.id, actor_name=g.current_user.name,
+            details=f"Score {score}/100 ({r.outcome}) submitted from mobile.",
+        ))
+    elif c:
+        c.lead_stage = "inspection_done"
+        if c.customer_id:
+            notify(c.customer_id, "Fire Health Check report ready", f"Your site inspection score is {score}/100.", link=url_for("portal.contract", contract_id=c.id))
+
+    db.session.commit()
+    return jsonify(ok=True, report_id=r.id, score=r.score, outcome=r.outcome), 201
+
+
+# --------------------------------------------------------------------------- #
+# Admin Quotation Builder / Editor / Manager
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/quotations", methods=["GET", "POST"])
+@technician_only
+def api_ops_quotations():
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can manage quotations."), 403
+    from ..models import ServiceQuotationItem
+
+    if request.method == "POST":
+        body = request.get_json(silent=True) or {}
+        items = body.get("items") or []
+        if not items:
+            return jsonify(error="Add at least one line item."), 400
+        sq = ServiceQuotation(
+            customer_id=body.get("customer_id"),
+            contract_id=body.get("contract_id"),
+            customer_name=(body.get("customer_name") or "Client").strip(),
+            customer_phone=(body.get("customer_phone") or "").strip(),
+            customer_email=(body.get("customer_email") or "").strip(),
+            customer_address=(body.get("customer_address") or "").strip(),
+            project_name=(body.get("project_name") or "Fire Safety Proposal").strip(),
+            service_type=(body.get("service_type") or "amc").strip(),
+            gst_percent=float(body.get("gst_percent") or 18),
+            discount=float(body.get("discount") or 0),
+            notes=(body.get("notes") or "").strip(),
+            status="sent" if body.get("send_now") else "draft",
+            created_by_id=g.current_user.id,
+        )
+        sq.generate_number()
+        db.session.add(sq)
+        db.session.flush()
+        for it in items:
+            qty = float(it.get("quantity") or 1)
+            rate = float(it.get("rate") or 0)
+            db.session.add(ServiceQuotationItem(
+                quotation_id=sq.id,
+                category=(it.get("category") or "Core Service").strip(),
+                description=(it.get("description") or "Fire Safety Service").strip(),
+                unit=(it.get("unit") or "Job").strip(),
+                quantity=qty,
+                rate=rate,
+                total=round(qty * rate, 2),
+            ))
+        db.session.flush()
+        sq.recalculate()
+        if body.get("inquiry_id"):
+            enq = db.session.get(Enquiry, int(body["inquiry_id"]))
+            if enq:
+                enq.quotation_id = sq.id
+                enq.status = "quotation_generated"
+        db.session.commit()
+        if sq.status == "sent" and sq.customer_id:
+            notify(sq.customer_id, f"New Quotation — {sq.reference}", f"Quotation for {sq.project_name} (₹{sq.grand_total:,.0f}) is ready.", link=url_for("portal.service_quotation", sq_id=sq.id))
+        return jsonify(ok=True, id=sq.id, reference=sq.reference, grand_total=sq.grand_total), 201
+
+    rows = ServiceQuotation.query.order_by(ServiceQuotation.created_at.desc()).limit(60).all()
+    return jsonify(quotations=[service_quote_json(q) for q in rows])
+
+
+@api_bp.route("/ops/quotations/<int:sq_id>/send", methods=["POST"])
+@technician_only
+def api_ops_quotation_send(sq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can send quotations."), 403
+    sq = db.session.get(ServiceQuotation, sq_id)
+    if not sq:
+        return jsonify(error="Quotation not found."), 404
+    sq.status = "sent"
+    sq.sent_at = datetime.utcnow()
+    db.session.commit()
+    if sq.customer_id:
+        notify(sq.customer_id, f"Quotation Ready — {sq.reference}", f"{sq.project_name or 'Your quotation'} (₹{sq.grand_total:,.0f}) is ready to review.", link=url_for("portal.service_quotation", sq_id=sq.id))
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/quotations/<int:sq_id>/reply", methods=["POST"])
+@technician_only
+def api_ops_quotation_reply(sq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can reply."), 403
+    sq = db.session.get(ServiceQuotation, sq_id)
+    if not sq:
+        return jsonify(error="Quotation not found."), 404
+    body = request.get_json(silent=True) or {}
+    reply = (body.get("staff_response") or "").strip()
+    if not reply:
+        return jsonify(error="Please enter a reply."), 400
+    sq.staff_response = reply
+    db.session.commit()
+    if sq.customer_id:
+        notify(sq.customer_id, f"Quotation Update — {sq.reference}", reply, link=url_for("portal.service_quotation", sq_id=sq.id))
+    return jsonify(ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# Leads, AMC Activation & Renewals
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/leads")
+@technician_only
+def api_ops_leads():
+    from ..reminders import renewal_reminders
+    u = g.current_user
+    is_mgr = bool(u.is_manager or u.is_admin)
+    q = Contract.query.filter(Contract.status == "pending")
+    if not is_mgr:
+        q = q.filter(Contract.inspection_technician_id == u.id)
+    leads = q.order_by(Contract.created_at.desc()).limit(60).all()
+    lead_out = [{
+        "id": c.id,
+        "reference": c.reference,
+        "site_name": c.site_name or c.applicant_name,
+        "applicant_name": c.applicant_name,
+        "area": c.area,
+        "lead_stage": c.lead_stage,
+        "inspection_scheduled_date": _d(c.inspection_scheduled_date),
+        "technician": c.inspection_technician.name if c.inspection_technician else None,
+        "price": c.price,
+    } for c in leads]
+    renewals = renewal_reminders() if is_mgr else []
+    techs = [{"id": t.id, "name": t.name} for t in User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()]
+    return jsonify(leads=lead_out, renewals=renewals, technicians=techs)
+
+
+@api_bp.route("/ops/leads/<int:contract_id>/schedule", methods=["POST"])
+@technician_only
+def api_ops_lead_schedule(contract_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can schedule lead inspections."), 403
+    c = db.session.get(Contract, contract_id)
+    if not c:
+        return jsonify(error="Lead not found."), 404
+    body = request.get_json(silent=True) or {}
+    ds = (body.get("inspection_date") or "").strip()
+    tech_id = body.get("technician_id")
+    if ds:
+        try:
+            d = datetime.strptime(ds, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify(error="Invalid date format (use YYYY-MM-DD)."), 400
+        if d < date.today():
+            return jsonify(error="Please select today or a future date for inspection."), 400
+        c.inspection_scheduled_date = d
+    if tech_id:
+        c.inspection_technician_id = int(tech_id)
+    c.lead_stage = "inspection_scheduled"
+    db.session.commit()
+    if c.customer_id:
+        notify(c.customer_id, "Site Inspection Scheduled", f"Inspection scheduled for {c.reference} on {c.inspection_scheduled_date or 'upcoming date'}.", link=url_for("portal.contract", contract_id=c.id))
+    return jsonify(ok=True)
+
+
+@api_bp.route("/ops/contracts/<int:contract_id>/activate", methods=["POST"])
+@technician_only
+def api_ops_contract_activate(contract_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can activate contracts."), 403
+    c = db.session.get(Contract, contract_id)
+    if not c:
+        return jsonify(error="Contract not found."), 404
+    body = request.get_json(silent=True) or {}
+    start_str = (body.get("start_date") or "").strip()
+    start = datetime.strptime(start_str, "%Y-%m-%d").date() if start_str else date.today()
+    c.status = "active"
+    c.lead_stage = "active"
+    c.start_date = start
+    c.end_date = start + timedelta(days=365)
+    db.session.commit()
+    if c.customer_id:
+        notify(c.customer_id, "AMC Activated", f"Your AMC {c.reference} is now active!", link=url_for("portal.contract", contract_id=c.id))
+    return jsonify(ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# Financials, Analytics & Broadcasts
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/financials")
+@technician_only
+def api_ops_financials():
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can view financials."), 403
+    active_contracts = Contract.query.filter_by(status="active").all()
+    amc_paid = sum((c.price or 0) for c in active_contracts if c.payment_status == "paid")
+    amc_unpaid = sum((c.price or 0) for c in active_contracts if c.payment_status != "paid")
+    accepted_sqs = ServiceQuotation.query.filter_by(status="accepted").all()
+    sq_paid = sum((q.grand_total or 0) for q in accepted_sqs if q.payment_status == "paid")
+    sq_unpaid = sum((q.grand_total or 0) for q in accepted_sqs if q.payment_status != "paid")
+    total_enq = Enquiry.query.count()
+    closed_enq = Enquiry.query.filter(Enquiry.status.in_(["closed", "responded"])).count()
+    return jsonify(
+        amc_paid=amc_paid,
+        amc_unpaid=amc_unpaid,
+        sq_paid=sq_paid,
+        sq_unpaid=sq_unpaid,
+        total_revenue=amc_paid + sq_paid,
+        total_pending=amc_unpaid + sq_unpaid,
+        active_contracts=len(active_contracts),
+        total_enquiries=total_enq,
+        closed_enquiries=closed_enq,
+    )
+
+
+@api_bp.route("/ops/broadcasts", methods=["POST"])
+@technician_only
+def api_ops_broadcasts():
+    if not (g.current_user.is_admin or g.current_user.is_manager):
+        return jsonify(error="Only Admin / Manager can send broadcasts."), 403
+    body = request.get_json(silent=True) or {}
+    audience = (body.get("audience") or "customers").strip()
+    title = (body.get("title") or "").strip()
+    message = (body.get("message") or "").strip()
+    if not title or not message:
+        return jsonify(error="Title and message are required."), 400
+    q = User.query
+    if audience == "customers":
+        q = q.filter_by(role="customer")
+    elif audience == "staff":
+        q = q.filter(User.role != "customer")
+    users = q.all()
+    for u in users:
+        notify(u.id, title=title, body=message)
+    return jsonify(ok=True, sent_count=len(users)), 201
