@@ -2816,14 +2816,61 @@ def api_tech_leaving(kind, target_id):
     return jsonify(ok=True, notified=bool(cust_uid))
 
 
-@api_bp.route("/ops/enquiries")
+@api_bp.route("/ops/enquiries", methods=["GET", "POST"])
 @technician_only
 def api_ops_enquiries():
     from sqlalchemy.orm import joinedload, selectinload
     u = g.current_user
+    if request.method == "POST":
+        if not (u.is_manager or u.is_admin or u.is_team_leader):
+            return jsonify(error="Only Manager / Admin / Team Leader can create enquiries."), 403
+        body = request.get_json(silent=True) or {}
+        name = (body.get("name") or "").strip()
+        phone = (body.get("phone") or "").strip()
+        if not name or not phone:
+            return jsonify(error="Customer name and phone are required."), 400
+        e = Enquiry(
+            name=name,
+            phone=phone,
+            email=(body.get("email") or "").strip(),
+            address=(body.get("address") or "").strip(),
+            area=(body.get("area") or "").strip(),
+            city=(body.get("city") or "Surat, Gujarat").strip(),
+            service_requirement=(body.get("service_requirement") or "Fire Safety Inspection & AMC").strip(),
+            subject=(body.get("subject") or "").strip() or (body.get("service_requirement") or "Fire Safety Enquiry").strip(),
+            message=(body.get("message") or "").strip() or "Created from Ops mobile app.",
+            status="new",
+        )
+        db.session.add(e)
+        db.session.flush()
+        e.reference = f"ENQ-{e.id:04d}"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="Enquiry Created",
+            actor_id=u.id,
+            actor_name=u.name,
+            details=f"Created by {u.name} in Ops app.",
+        ))
+        db.session.commit()
+        return jsonify(ok=True, id=e.id, reference=e.ref_code), 201
+
     is_pure_tech = u.role == "technician"
     tab = request.args.get("tab", "my" if is_pure_tech else "all")
     q = (request.args.get("q") or "").strip().lower()
+    tech_filter = request.args.get("tech_id", "").strip()
+
+    base_q = Enquiry.query
+    if is_pure_tech:
+        base_q = base_q.filter(Enquiry.assigned_to_id == u.id)
+    all_base = base_q.all()
+    stats = {
+        "total": len(all_base),
+        "new": sum(1 for x in all_base if x.status == "new"),
+        "assigned": sum(1 for x in all_base if x.status in ("assigned", "site_visit_scheduled", "site_visit_in_progress")),
+        "checklist": sum(1 for x in all_base if x.status == "checklist_submitted"),
+        "quoted": sum(1 for x in all_base if x.status == "quotation_generated"),
+        "closed": sum(1 for x in all_base if x.status in ("closed", "responded")),
+    }
 
     query = Enquiry.query.options(
         joinedload(Enquiry.assigned_to),
@@ -2831,6 +2878,8 @@ def api_ops_enquiries():
     )
     if is_pure_tech or tab == "my":
         query = query.filter(Enquiry.assigned_to_id == u.id)
+    if tech_filter.isdigit() and not is_pure_tech:
+        query = query.filter(Enquiry.assigned_to_id == int(tech_filter))
     if tab == "new":
         query = query.filter(Enquiry.status == "new")
     elif tab == "assigned":
@@ -2870,7 +2919,7 @@ def api_ops_enquiries():
         })
     techs = [{"id": t.id, "name": t.name} for t in User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()]
     plans = [{"id": p.id, "name": p.name, "visits_per_year": p.visits_per_year} for p in AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price).all()]
-    return jsonify(enquiries=out, technicians=techs, plans=plans)
+    return jsonify(enquiries=out, technicians=techs, plans=plans, stats=stats)
 
 
 @api_bp.route("/ops/enquiries/<int:enq_id>")
@@ -2921,6 +2970,9 @@ def api_ops_enquiry_detail(enq_id):
         "email": e.email if (u.is_manager or u.is_admin) else None,
         "address": e.address,
         "area": e.area or e.city,
+        "city": e.city,
+        "is_registered_customer": bool(e.customer_id),
+        "workflow_steps": getattr(e, "workflow_steps", []),
         "latitude": e.latitude,
         "longitude": e.longitude,
         "service_requirement": e.service_requirement,
@@ -3015,6 +3067,36 @@ def api_ops_enquiry_generate_quotation(enq_id):
     ))
     db.session.commit()
     return jsonify(ok=True, quotation_id=sq.id, reference=sq.reference, grand_total=float(sq.grand_total or 0)), 201
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/notes", methods=["POST"])
+@technician_only
+def api_ops_enquiry_notes(enq_id):
+    u = g.current_user
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    is_pure_tech = u.role == "technician"
+    if is_pure_tech and e.assigned_to_id != u.id:
+        return jsonify(error="Not assigned to you."), 403
+    body = request.get_json(silent=True) or {}
+    changed = []
+    if not is_pure_tech and "team_leader_notes" in body:
+        e.team_leader_notes = (body.get("team_leader_notes") or "").strip()
+        changed.append("Team Leader Notes")
+    if "technician_notes" in body:
+        e.technician_notes = (body.get("technician_notes") or "").strip()
+        changed.append("Technician Notes")
+    if changed:
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="Notes Updated",
+            actor_id=u.id,
+            actor_name=u.name,
+            details=f"Updated {', '.join(changed)} from mobile.",
+        ))
+        db.session.commit()
+    return jsonify(ok=True, team_leader_notes=e.team_leader_notes, technician_notes=e.technician_notes)
 
 
 @api_bp.route("/ops/enquiries/<int:enq_id>/assign", methods=["POST"])
