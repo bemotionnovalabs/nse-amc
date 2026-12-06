@@ -2837,10 +2837,18 @@ def api_ops_enquiries():
         out.append({
             "id": e.id, "reference": e.ref_code, "name": e.name,
             "phone": e.phone if (u.is_manager or u.is_admin) else None,
-            "area": e.area or e.city, "service_requirement": e.service_requirement,
+            "email": e.email if (u.is_manager or u.is_admin) else None,
+            "address": e.address,
+            "area": e.area or e.city,
+            "service_requirement": e.service_requirement,
+            "subject": e.subject,
+            "message": e.message,
             "status": e.status, "status_label": e.status_label,
             "assigned_to": e.assigned_to.name if e.assigned_to else None,
             "visit_scheduled_date": _d(e.visit_scheduled_date),
+            "visit_time_slot": e.visit_time_slot,
+            "team_leader_notes": e.team_leader_notes,
+            "technician_notes": e.technician_notes,
             "closure_reason": close_logs[-1].details if close_logs else None,
             "repair_visits_count": len(e.repair_visits or []),
             "created_at": _d(e.created_at),
@@ -2848,6 +2856,62 @@ def api_ops_enquiries():
     techs = [{"id": t.id, "name": t.name} for t in User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()]
     plans = [{"id": p.id, "name": p.name, "visits_per_year": p.visits_per_year} for p in AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price).all()]
     return jsonify(enquiries=out, technicians=techs, plans=plans)
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>")
+@technician_only
+def api_ops_enquiry_detail(enq_id):
+    u = g.current_user
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    is_pure_tech = u.role == "technician"
+    if is_pure_tech and e.assigned_to_id != u.id:
+        return jsonify(error="Not assigned to you."), 403
+    logs = e.history_logs or []
+    close_logs = [h for h in logs if h.action == "Enquiry Closed"]
+    sug_logs = [h for h in logs if h.action == "AMC Suggested to Customer"]
+    visits = [{
+        "id": v.id,
+        "visit_number": v.visit_number,
+        "scheduled_date": _d(v.scheduled_date),
+        "time_slot": v.time_slot,
+        "status": v.status,
+        "technician": v.technician.name if v.technician else None,
+        "notes": v.notes,
+    } for v in (e.repair_visits or [])]
+    history = [{
+        "id": h.id,
+        "action": h.action,
+        "actor_name": h.actor_name,
+        "details": h.details,
+        "created_at": _d(h.created_at),
+    } for h in logs]
+    return jsonify(enquiry={
+        "id": e.id,
+        "reference": e.ref_code,
+        "name": e.name,
+        "phone": e.phone if (u.is_manager or u.is_admin) else None,
+        "email": e.email if (u.is_manager or u.is_admin) else None,
+        "address": e.address,
+        "area": e.area or e.city,
+        "service_requirement": e.service_requirement,
+        "subject": e.subject,
+        "message": e.message,
+        "status": e.status,
+        "status_label": e.status_label,
+        "assigned_to": e.assigned_to.name if e.assigned_to else None,
+        "visit_scheduled_date": _d(e.visit_scheduled_date),
+        "visit_time_slot": e.visit_time_slot,
+        "team_leader_notes": e.team_leader_notes,
+        "technician_notes": e.technician_notes,
+        "quotation_id": e.quotation_id,
+        "closure_reason": close_logs[-1].details if close_logs else None,
+        "amc_recommendation": sug_logs[-1].details if sug_logs else None,
+        "repair_visits": visits,
+        "history": history,
+        "created_at": _d(e.created_at),
+    })
 
 
 @api_bp.route("/ops/enquiries/<int:enq_id>/assign", methods=["POST"])
