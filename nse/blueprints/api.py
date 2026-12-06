@@ -3367,6 +3367,12 @@ def api_ops_health_check_submit():
     )
     r.set_answers(answers)
     score, outcome, _ = HealthCheckReport.compute_score(answers)
+    score_override = body.get("score_override")
+    if score_override is not None and str(score_override).strip() != "":
+        try:
+            score = max(0, min(100, int(float(score_override))))
+        except (TypeError, ValueError):
+            pass
     r.score = score
     r.outcome = "issues" if score < 85 and outcome == "ok" else outcome
     db.session.add(r)
@@ -3376,7 +3382,7 @@ def api_ops_health_check_submit():
         for sec_title, qs in HealthCheckReport.SECTIONS:
             for key, label in qs:
                 val = answers.get(key, "na")
-                st = "pass" if val == "yes" else ("fail" if val == "no" else "na")
+                st = "pass" if val == "yes" else ("attention" if val == "attention" else ("fail" if val == "no" else "na"))
                 db.session.add(InquiryChecklistItem(
                     inquiry_id=e.id, category=sec_title, item_name=label, status=st, remarks=notes
                 ))
