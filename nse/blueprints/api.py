@@ -2887,6 +2887,17 @@ def api_ops_enquiry_detail(enq_id):
         "details": h.details,
         "created_at": _d(h.created_at),
     } for h in logs]
+    checklist = [{
+        "id": ci.id,
+        "category": ci.category,
+        "item_name": ci.item_name,
+        "status": ci.status,
+        "remarks": ci.remarks,
+    } for ci in (e.checklist_items or [])]
+    can_conduct = bool(
+        (e.assigned_to_id and u.id == e.assigned_to_id)
+        or u.is_team_leader or u.is_manager or u.is_admin
+    )
     return jsonify(enquiry={
         "id": e.id,
         "reference": e.ref_code,
@@ -2895,6 +2906,8 @@ def api_ops_enquiry_detail(enq_id):
         "email": e.email if (u.is_manager or u.is_admin) else None,
         "address": e.address,
         "area": e.area or e.city,
+        "latitude": e.latitude,
+        "longitude": e.longitude,
         "service_requirement": e.service_requirement,
         "subject": e.subject,
         "message": e.message,
@@ -2906,12 +2919,87 @@ def api_ops_enquiry_detail(enq_id):
         "team_leader_notes": e.team_leader_notes,
         "technician_notes": e.technician_notes,
         "quotation_id": e.quotation_id,
+        "quotation": {
+            "id": e.quotation.id,
+            "reference": e.quotation.reference,
+            "status": e.quotation.status,
+            "status_label": e.quotation.status_label,
+            "grand_total": float(e.quotation.grand_total or 0),
+        } if e.quotation else None,
+        "can_conduct": can_conduct,
+        "checklist_items": checklist,
         "closure_reason": close_logs[-1].details if close_logs else None,
         "amc_recommendation": sug_logs[-1].details if sug_logs else None,
         "repair_visits": visits,
         "history": history,
         "created_at": _d(e.created_at),
     })
+
+
+@api_bp.route("/ops/enquiries/<int:enq_id>/generate-quotation", methods=["POST"])
+@technician_only
+def api_ops_enquiry_generate_quotation(enq_id):
+    if not (g.current_user.is_manager or g.current_user.is_admin):
+        return jsonify(error="Only Manager / Admin can generate quotations."), 403
+    from ..models import ServiceQuotationItem
+    e = db.session.get(Enquiry, enq_id)
+    if not e:
+        return jsonify(error="Enquiry not found."), 404
+    if e.quotation_id:
+        return jsonify(ok=True, quotation_id=e.quotation_id, reference=e.quotation.reference)
+    sq = ServiceQuotation(
+        customer_id=e.customer_id,
+        inquiry_id=e.id,
+        customer_name=e.name or "Client",
+        customer_phone=e.phone or "",
+        customer_email=e.email or "",
+        customer_address=e.address or e.area or "",
+        project_name=e.subject or e.service_requirement or f"Proposal for {e.ref_code}",
+        service_type="repair" if "repair" in (e.service_requirement or "").lower() else "amc",
+        gst_percent=18,
+        discount=0,
+        notes=e.technician_notes or e.message or "",
+        status="draft",
+        created_by_id=g.current_user.id,
+    )
+    sq.generate_number()
+    db.session.add(sq)
+    db.session.flush()
+    failed = [ci for ci in (e.checklist_items or []) if ci.status == "fail"]
+    if failed:
+        for ci in failed[:15]:
+            db.session.add(ServiceQuotationItem(
+                quotation_id=sq.id,
+                category=ci.category or "Inspection Finding",
+                description=f"Rectification: {ci.item_name}",
+                unit="Job",
+                quantity=1,
+                rate=1500,
+                total=1500,
+            ))
+    else:
+        db.session.add(ServiceQuotationItem(
+            quotation_id=sq.id,
+            category="Fire Safety Service",
+            description=e.service_requirement or "Fire Safety Inspection & Servicing",
+            unit="Job",
+            quantity=1,
+            rate=5000,
+            total=5000,
+        ))
+    db.session.flush()
+    sq.recalculate()
+    e.quotation_id = sq.id
+    e.status = "quotation_generated"
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="Quotation Generated",
+        actor_id=g.current_user.id,
+        actor_name=g.current_user.name,
+        details=f"Draft quotation {sq.reference} generated from mobile.",
+    ))
+    db.session.commit()
+    return jsonify(ok=True, quotation_id=sq.id, reference=sq.reference, grand_total=float(sq.grand_total or 0)), 201
 
 
 @api_bp.route("/ops/enquiries/<int:enq_id>/assign", methods=["POST"])
@@ -3353,8 +3441,9 @@ def api_ops_quotations():
             notify(sq.customer_id, f"New Quotation — {sq.reference}", f"Quotation for {sq.project_name} (₹{sq.grand_total:,.0f}) is ready.", link=url_for("portal.service_quotation", sq_id=sq.id))
         return jsonify(ok=True, id=sq.id, reference=sq.reference, grand_total=sq.grand_total), 201
 
-    rows = ServiceQuotation.query.order_by(ServiceQuotation.created_at.desc()).limit(60).all()
-    return jsonify(quotations=[service_quote_json(q) for q in rows])
+    from sqlalchemy.orm import selectinload
+    rows = ServiceQuotation.query.options(selectinload(ServiceQuotation.items)).order_by(ServiceQuotation.created_at.desc()).limit(60).all()
+    return jsonify(quotations=[service_quote_json(q, full=True) for q in rows])
 
 
 @api_bp.route("/ops/quotations/<int:sq_id>/send", methods=["POST"])
