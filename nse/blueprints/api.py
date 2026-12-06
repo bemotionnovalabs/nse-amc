@@ -3024,7 +3024,7 @@ def api_ops_enquiry_generate_quotation(enq_id):
         project_name=e.subject or e.service_requirement or f"Proposal for {e.ref_code}",
         service_type="repair" if "repair" in (e.service_requirement or "").lower() else "amc",
         gst_percent=18,
-        discount=0,
+        discount_amount=0,
         notes=e.technician_notes or e.message or "",
         status="draft",
         created_by_id=g.current_user.id,
@@ -3042,7 +3042,6 @@ def api_ops_enquiry_generate_quotation(enq_id):
                 unit="Job",
                 quantity=1,
                 rate=1500,
-                total=1500,
             ))
     else:
         db.session.add(ServiceQuotationItem(
@@ -3052,10 +3051,8 @@ def api_ops_enquiry_generate_quotation(enq_id):
             unit="Job",
             quantity=1,
             rate=5000,
-            total=5000,
         ))
     db.session.flush()
-    sq.recalculate()
     e.quotation_id = sq.id
     e.status = "quotation_generated"
     db.session.add(InquiryHistory(
@@ -3524,7 +3521,7 @@ def api_ops_quotations():
             project_name=(body.get("project_name") or "Fire Safety Proposal").strip(),
             service_type=(body.get("service_type") or "amc").strip(),
             gst_percent=float(body.get("gst_percent") or 18),
-            discount=float(body.get("discount") or 0),
+            discount_amount=float(body.get("discount") or 0),
             notes=(body.get("notes") or "").strip(),
             status="sent" if body.get("send_now") else "draft",
             created_by_id=g.current_user.id,
@@ -3542,10 +3539,8 @@ def api_ops_quotations():
                 unit=(it.get("unit") or "Job").strip(),
                 quantity=qty,
                 rate=rate,
-                total=round(qty * rate, 2),
             ))
         db.session.flush()
-        sq.recalculate()
         if body.get("inquiry_id"):
             enq = db.session.get(Enquiry, int(body["inquiry_id"]))
             if enq:
