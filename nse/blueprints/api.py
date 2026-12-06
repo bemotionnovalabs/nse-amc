@@ -3449,8 +3449,12 @@ def api_ops_health_check_submit():
         inspector_name=g.current_user.name,
         report_date=date.today(),
         status="completed",
-        notes=notes,
     )
+    if notes:
+        answers["remarks"] = notes
+    rec_svc = (body.get("recommended_service") or "").strip()
+    if rec_svc:
+        answers["recommended_service"] = rec_svc
     r.set_answers(answers)
     score, outcome, _ = HealthCheckReport.compute_score(answers)
     score_override = body.get("score_override")
@@ -3465,9 +3469,6 @@ def api_ops_health_check_submit():
         r.outcome = req_outcome
     else:
         r.outcome = "issues" if score < 85 and outcome == "ok" else outcome
-    rec_svc = (body.get("recommended_service") or "").strip()
-    if rec_svc and hasattr(r, "recommended_service"):
-        r.recommended_service = rec_svc
     db.session.add(r)
 
     if e:
