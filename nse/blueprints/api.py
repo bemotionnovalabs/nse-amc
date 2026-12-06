@@ -3497,6 +3497,213 @@ def api_ops_quotation_reply(sq_id):
 
 
 # --------------------------------------------------------------------------- #
+# Admin Contracts, Support Tickets, Calendar & Analytics
+# --------------------------------------------------------------------------- #
+@api_bp.route("/ops/contracts")
+@technician_only
+def api_ops_contracts():
+    from sqlalchemy.orm import joinedload, selectinload
+    u = g.current_user
+    if not (u.is_manager or u.is_admin or u.is_team_leader):
+        return jsonify(error="Only Manager / Admin / Team Leader can view all contracts."), 403
+    status_f = (request.args.get("status") or "all").strip().lower()
+    q = (request.args.get("q") or "").strip().lower()
+    query = Contract.query.options(joinedload(Contract.plan), selectinload(Contract.visits))
+    if status_f != "all":
+        query = query.filter(Contract.status == status_f)
+    rows = query.order_by(Contract.created_at.desc()).limit(100).all()
+    if q:
+        rows = [
+            c for c in rows
+            if q in (c.reference or "").lower()
+            or q in (c.site_name or "").lower()
+            or q in (c.applicant_name or "").lower()
+            or q in (c.applicant_phone or "").lower()
+        ]
+    out = []
+    for c in rows:
+        visits = c.visits or []
+        done = sum(1 for v in visits if v.status == "completed")
+        out.append({
+            "id": c.id,
+            "reference": c.reference,
+            "site_name": c.site_name or c.applicant_name,
+            "applicant_name": c.applicant_name,
+            "applicant_phone": c.applicant_phone if (u.is_manager or u.is_admin) else None,
+            "area": c.area,
+            "site_address": c.site_address,
+            "plan_name": c.plan.name if c.plan else None,
+            "status": c.status,
+            "lead_stage": c.lead_stage,
+            "start_date": _d(c.start_date),
+            "end_date": _d(c.end_date),
+            "total_amount": float(c.price or 0),
+            "visits_done": done,
+            "visits_total": len(visits) or (c.plan.visits_per_year if c.plan else 4),
+            "agreement_accepted": bool(c.agreement_accepted),
+            "created_at": _d(c.created_at),
+        })
+    return jsonify(contracts=out)
+
+
+@api_bp.route("/ops/contracts/<int:contract_id>")
+@technician_only
+def api_ops_contract_detail(contract_id):
+    u = g.current_user
+    if not (u.is_manager or u.is_admin or u.is_team_leader):
+        return jsonify(error="Only Manager / Admin / Team Leader can view contract details."), 403
+    c = db.session.get(Contract, contract_id)
+    if not c:
+        return jsonify(error="Contract not found."), 404
+    visits = [{
+        "id": v.id,
+        "visit_number": v.visit_number,
+        "scheduled_date": _d(v.scheduled_date),
+        "status": v.status,
+        "technician": v.technician.name if v.technician else None,
+    } for v in sorted(c.visits or [], key=lambda x: x.visit_number or 0)]
+    return jsonify(contract={
+        "id": c.id,
+        "reference": c.reference,
+        "site_name": c.site_name or c.applicant_name,
+        "applicant_name": c.applicant_name,
+        "applicant_phone": c.applicant_phone if (u.is_manager or u.is_admin) else None,
+        "applicant_email": c.applicant_email if (u.is_manager or u.is_admin) else None,
+        "area": c.area,
+        "site_address": c.site_address,
+        "plan_name": c.plan.name if c.plan else None,
+        "status": c.status,
+        "lead_stage": c.lead_stage,
+        "start_date": _d(c.start_date),
+        "end_date": _d(c.end_date),
+        "total_amount": float(c.price or 0),
+        "agreement_accepted": bool(c.agreement_accepted),
+        "visits": visits,
+        "created_at": _d(c.created_at),
+    })
+
+
+@api_bp.route("/ops/tickets")
+@technician_only
+def api_ops_tickets():
+    u = g.current_user
+    if not (u.is_manager or u.is_admin or u.is_team_leader):
+        return jsonify(error="Only Manager / Admin / Team Leader can view all tickets."), 403
+    status_f = (request.args.get("status") or "all").strip().lower()
+    query = SupportTicket.query
+    if status_f != "all":
+        query = query.filter(SupportTicket.status == status_f)
+    rows = query.order_by(SupportTicket.created_at.desc()).limit(80).all()
+    out = [{
+        "id": t.id,
+        "reference": t.reference or f"TKT-{t.id:04d}",
+        "subject": t.title,
+        "category": t.priority or "support",
+        "description": t.description,
+        "status": t.status,
+        "customer_name": t.customer.name if t.customer else "Customer",
+        "customer_phone": t.customer.phone if (t.customer and (u.is_manager or u.is_admin)) else None,
+        "staff_reply": t.staff_reply,
+        "created_at": _d(t.created_at),
+    } for t in rows]
+    return jsonify(tickets=out)
+
+
+@api_bp.route("/ops/tickets/<int:ticket_id>/reply", methods=["POST"])
+@technician_only
+def api_ops_ticket_reply(ticket_id):
+    u = g.current_user
+    if not (u.is_manager or u.is_admin or u.is_team_leader):
+        return jsonify(error="Only Manager / Admin / Team Leader can reply to tickets."), 403
+    t = db.session.get(SupportTicket, ticket_id)
+    if not t:
+        return jsonify(error="Ticket not found."), 404
+    body = request.get_json(silent=True) or {}
+    reply = (body.get("reply") or "").strip()
+    new_status = (body.get("status") or "").strip()
+    if reply:
+        t.staff_reply = reply
+        t.replied_at = datetime.utcnow()
+    if new_status in ("open", "in_progress", "resolved", "closed"):
+        t.status = new_status
+        if new_status in ("resolved", "closed"):
+            t.resolved_at = datetime.utcnow()
+    db.session.commit()
+    if t.customer_id and reply:
+        notify(t.customer_id, f"Complaint Update — TKT-{t.id:04d}", reply, link=url_for("portal.ticket_detail", ticket_id=t.id))
+    return jsonify(ok=True, status=t.status)
+
+
+@api_bp.route("/ops/calendar")
+@technician_only
+def api_ops_calendar():
+    u = g.current_user
+    is_pure_tech = u.role == "technician"
+    events = []
+    v_q = Visit.query.filter(Visit.scheduled_date >= date.today())
+    if is_pure_tech:
+        v_q = v_q.filter(Visit.technician_id == u.id)
+    for v in v_q.order_by(Visit.scheduled_date.asc()).limit(40).all():
+        events.append({
+            "kind": "AMC Visit",
+            "id": v.id,
+            "date": _d(v.scheduled_date),
+            "title": f"{v.contract.reference if v.contract else ''} — Visit #{v.visit_number}",
+            "subtitle": v.contract.site_name if v.contract else "",
+            "technician": v.technician.name if v.technician else "Unassigned",
+            "status": v.status,
+        })
+    e_q = Enquiry.query.filter(Enquiry.visit_scheduled_date >= date.today())
+    if is_pure_tech:
+        e_q = e_q.filter(Enquiry.assigned_to_id == u.id)
+    for e in e_q.order_by(Enquiry.visit_scheduled_date.asc()).limit(40).all():
+        events.append({
+            "kind": "Enquiry Inspection",
+            "id": e.id,
+            "date": _d(e.visit_scheduled_date),
+            "title": f"{e.ref_code} — {e.name}",
+            "subtitle": e.service_requirement,
+            "technician": e.assigned_to.name if e.assigned_to else "Unassigned",
+            "status": e.status,
+        })
+    events.sort(key=lambda x: x["date"] or "")
+    return jsonify(events=events)
+
+
+@api_bp.route("/ops/analytics")
+@technician_only
+def api_ops_analytics():
+    u = g.current_user
+    if not (u.is_manager or u.is_admin):
+        return jsonify(error="Only Manager / Admin can view analytics."), 403
+    from ..models import HealthCheckReport
+    total_enq = Enquiry.query.count()
+    closed_enq = Enquiry.query.filter(Enquiry.status.in_(["closed", "responded"])).count()
+    active_amc = Contract.query.filter_by(status="active").count()
+    pending_amc = Contract.query.filter_by(status="pending").count()
+    total_rev = sum(float(q.grand_total or 0) for q in ServiceQuotation.query.filter_by(status="accepted").all())
+    techs = User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()
+    tech_perf = []
+    for t in techs:
+        tech_perf.append({
+            "id": t.id,
+            "name": t.name,
+            "role": t.role,
+            "visits_completed": Visit.query.filter_by(technician_id=t.id, status="completed").count(),
+            "enquiries_assigned": Enquiry.query.filter_by(assigned_to_id=t.id).count(),
+            "health_reports": HealthCheckReport.query.filter_by(created_by_id=t.id).count(),
+        })
+    return jsonify(
+        total_enquiries=total_enq,
+        closed_enquiries=closed_enq,
+        active_amc=active_amc,
+        pending_amc=pending_amc,
+        accepted_revenue=float(total_rev),
+        technicians=tech_perf,
+    )
+
+
+# --------------------------------------------------------------------------- #
 # Leads, AMC Activation & Renewals
 # --------------------------------------------------------------------------- #
 @api_bp.route("/ops/leads")
