@@ -102,6 +102,19 @@
         <input type="number" name="price" value="{{ c.price }}" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300">
         {% endif %}
       </label>
+      <div class="sm:col-span-3">
+        <span class="text-sm font-medium text-slate-700 block mb-1.5">Assign Technician(s) <span class="text-xs text-slate-500 font-normal">(select one or multiple — applied to all generated visits)</span></span>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-white rounded-xl border border-amber-200 p-3">
+          {% for t in techs %}
+          <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+            <input type="checkbox" name="technician_ids" value="{{ t.id }}" class="rounded border-slate-300 text-navy-800 focus:ring-navy-800">
+            <span>{{ t.name }} <span class="text-xs text-slate-400">({{ t.role|title }})</span></span>
+          </label>
+          {% else %}
+          <span class="text-xs text-slate-400 col-span-full">No technicians available.</span>
+          {% endfor %}
+        </div>
+      </div>
       <button class="sm:col-span-3 bg-green-600 text-white font-semibold py-2.5 rounded-xl hover:bg-green-500">✓ Activate &amp; generate visits</button>
     </form>
   </div>
@@ -169,6 +182,50 @@
         </button>
       </form>
     </div>
+  </div>
+  {% endif %}
+
+  <!-- Assigned Technicians -->
+  {% if current_user.is_manager %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-5 mt-5">
+    <div class="flex items-start justify-between flex-wrap gap-2 mb-3">
+      <div>
+        <h2 class="text-base font-bold text-navy-800">Assigned Technician(s)</h2>
+        <p class="text-xs text-slate-500">Assign one or multiple technicians to this AMC contract and its upcoming visits.</p>
+      </div>
+      {% if c.assigned_technicians %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for t in c.assigned_technicians %}
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-navy-800 border border-blue-200">{{ t.name }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <span class="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full font-medium">Unassigned</span>
+      {% endif %}
+    </div>
+    <form method="post" action="{{ url_for('admin.assign_contract_technicians', contract_id=c.id) }}" class="space-y-3">
+      {% set assigned_ids = c.assigned_technicians|map(attribute='id')|list %}
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-slate-50 rounded-xl border border-slate-200 p-3">
+        {% for t in techs %}
+        <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+          <input type="checkbox" name="technician_ids" value="{{ t.id }}" {{ 'checked' if t.id in assigned_ids }}
+                 class="rounded border-slate-300 text-navy-800 focus:ring-navy-800">
+          <span>{{ t.name }} <span class="text-xs text-slate-400">({{ t.role|title }})</span></span>
+        </label>
+        {% else %}
+        <span class="text-xs text-slate-400 col-span-full">No technicians available.</span>
+        {% endfor %}
+      </div>
+      <div class="flex items-center justify-between flex-wrap gap-3">
+        <label class="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+          <input type="checkbox" name="apply_to_visits" value="1" checked class="rounded border-slate-300 text-navy-800">
+          <span>Also assign selected technician(s) to all upcoming scheduled / in-progress visits</span>
+        </label>
+        <button type="submit" class="bg-navy-800 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-navy-700 cursor-pointer">
+          Save Technician Assignment
+        </button>
+      </div>
+    </form>
   </div>
   {% endif %}
 
@@ -265,7 +322,7 @@
               <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">Extra Visit</span>
               {% endif %}
             </div>
-            <div class="text-xs text-slate-500">{{ v.scheduled_date|datefmt }}{% if v.technician %} · {{ v.technician.name }}{% endif %}</div>
+            <div class="text-xs text-slate-500">{{ v.scheduled_date|datefmt }}{% if v.assigned_technicians_label %} · {{ v.assigned_technicians_label }}{% endif %}</div>
           </div>
         </a>
         <div class="flex items-center gap-3">{% if v.photos %}<span class="text-xs text-slate-400">{{ v.photos|length }} photos</span>{% endif %}{% if v.service_report_path %}<span class="text-xs text-green-700 font-medium">Report</span>{% endif %}{{ status_badge(v.status) }}</div>

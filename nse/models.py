@@ -184,6 +184,19 @@ class AMCPlan(db.Model):
         return [f.strip() for f in (self.features or "").splitlines() if f.strip()]
 
 
+contract_technicians = db.Table(
+    "contract_technicians",
+    db.Column("contract_id", db.Integer, db.ForeignKey("contracts.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("technician_id", db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
+
+visit_technicians = db.Table(
+    "visit_technicians",
+    db.Column("visit_id", db.Integer, db.ForeignKey("visits.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("technician_id", db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
 class Contract(db.Model):
     __tablename__ = "contracts"
 
@@ -230,6 +243,7 @@ class Contract(db.Model):
                                    db.ForeignKey("health_check_reports.id"), nullable=True)
 
     inspection_technician = db.relationship("User", foreign_keys=[inspection_technician_id])
+    assigned_technicians = db.relationship("User", secondary="contract_technicians", lazy="select")
     related_contract = db.relationship("Contract", remote_side=[id],
                                        foreign_keys=[related_contract_id])
 
@@ -624,11 +638,52 @@ class Visit(db.Model):
     visit_type   = db.Column(db.String(50), default="regular")  # regular/complimentary/emergency/extra
 
     technician = db.relationship("User", foreign_keys=[technician_id])
+    technicians = db.relationship("User", secondary="visit_technicians", lazy="select")
     photos = db.relationship("VisitPhoto", backref="visit", lazy=True,
                              cascade="all, delete-orphan")
     checklist_items = db.relationship("VisitChecklistItem", backref="visit", lazy=True,
                                       cascade="all, delete-orphan",
                                       order_by="VisitChecklistItem.sort_order")
+
+    @property
+    def assigned_technicians(self):
+        """Deduplicated list of all technicians assigned to this visit."""
+        seen = set()
+        result = []
+        if self.technician and self.technician.id not in seen:
+            seen.add(self.technician.id)
+            result.append(self.technician)
+        for t in (self.technicians or []):
+            if t and t.id not in seen:
+                seen.add(t.id)
+                result.append(t)
+        return result
+
+    @property
+    def assigned_technician_ids(self):
+        return [t.id for t in self.assigned_technicians]
+
+    @property
+    def assigned_technicians_label(self):
+        return ", ".join(t.name for t in self.assigned_technicians)
+
+    def set_technicians(self, tech_ids):
+        """Assign one or more technician IDs to this visit, preserving primary technician_id."""
+        clean_ids = []
+        for tid in (tech_ids or []):
+            try:
+                val = int(tid)
+                if val and val not in clean_ids:
+                    clean_ids.append(val)
+            except (ValueError, TypeError):
+                pass
+        self.technician_id = clean_ids[0] if clean_ids else None
+        if clean_ids:
+            users = User.query.filter(User.id.in_(clean_ids)).all()
+            by_id = {u.id: u for u in users}
+            self.technicians = [by_id[i] for i in clean_ids if i in by_id]
+        else:
+            self.technicians = []
 
     @property
     def label(self):
@@ -2320,3 +2375,29 @@ class EnquiryVisit(db.Model):
 
     inquiry    = db.relationship("Enquiry", backref=db.backref("repair_visits", order_by="EnquiryVisit.visit_number.asc()"), foreign_keys=[inquiry_id])
     technician = db.relationship("User", foreign_keys=[technician_id])
+
+
+class SavedProperty(db.Model):
+    """Customer-saved properties / site addresses for quick reuse in enquiry & AMC forms."""
+    __tablename__ = "saved_properties"
+
+    id            = db.Column(db.Integer, primary_key=True)
+    customer_id   = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    site_name     = db.Column(db.String(160), nullable=False)
+    site_address  = db.Column(db.Text, nullable=False)
+    area          = db.Column(db.String(120))
+    city          = db.Column(db.String(120), default="Surat, Gujarat")
+    property_type = db.Column(db.String(60), default="Commercial")
+    latitude      = db.Column(db.String(32))
+    longitude     = db.Column(db.String(32))
+    created_at    = db.Column(db.DateTime, default=datetime.utcnow)
+
+    customer = db.relationship("User", backref=db.backref("saved_properties", lazy=True), foreign_keys=[customer_id])
+
+    @property
+    def reference(self):
+        return "Saved Property"
+
+    @property
+    def option_value(self):
+        return f"saved_{self.id}"

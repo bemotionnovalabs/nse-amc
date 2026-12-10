@@ -41,16 +41,54 @@
       {% endif %}
 
       {% set amc_suggestions = e.history_logs | selectattr('action', 'equalto', 'AMC Suggested to Customer') | list %}
+      {% set amc_responses = e.history_logs | selectattr('action', 'in', ['AMC Recommendation Accepted', 'AMC Recommendation Declined', 'AMC Price Negotiation Requested']) | list %}
       {% if amc_suggestions %}
       {% set latest_amc = amc_suggestions[0] %}
-      <div class="card p-5 border-2 border-emerald-300 bg-emerald-50/70 flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <span class="text-xs font-bold uppercase tracking-wider text-emerald-900 block">Recommended AMC Plan for Your Site</span>
-          <p class="text-xs text-emerald-800 mt-1">{{ latest_amc.details }}</p>
+      {% set latest_resp = amc_responses[0] if amc_responses else None %}
+      <div class="card p-5 border-2 {% if latest_resp and latest_resp.action == 'AMC Recommendation Accepted' %}border-emerald-400 bg-emerald-50/70{% elif latest_resp and latest_resp.action == 'AMC Recommendation Declined' %}border-rose-300 bg-rose-50/60{% elif latest_resp %}border-amber-300 bg-amber-50/70{% else %}border-emerald-300 bg-emerald-50/70{% endif %} space-y-3">
+        <div class="flex items-start justify-between flex-wrap gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs font-bold uppercase tracking-wider text-emerald-900">AMC Recommendation from Admin</span>
+              {% if latest_resp %}
+                {% if latest_resp.action == 'AMC Recommendation Accepted' %}
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-600 text-white">✓ Accepted</span>
+                {% elif latest_resp.action == 'AMC Recommendation Declined' %}
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-600 text-white">✕ Rejected / Declined</span>
+                {% else %}
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500 text-white">💬 Negotiation Requested</span>
+                {% endif %}
+              {% else %}
+                <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">Awaiting Your Response</span>
+              {% endif %}
+            </div>
+            <p class="text-xs text-slate-800 mt-1.5 font-medium">{{ latest_amc.details }}</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">Suggested on {{ latest_amc.created_at|datefmt }}</p>
+          </div>
+          {% if not latest_resp %}
+          <div class="flex items-center gap-2 flex-wrap">
+            <form method="post" action="{{ url_for('portal.enquiry_amc_respond', enq_id=e.id) }}" class="m-0">
+              <input type="hidden" name="decision" value="accept">
+              <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer">
+                ✓ Accept AMC
+              </button>
+            </form>
+            <form method="post" action="{{ url_for('portal.enquiry_amc_respond', enq_id=e.id) }}" class="m-0">
+              <input type="hidden" name="decision" value="reject">
+              <input type="hidden" name="reject_reason" value="later">
+              <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-rose-300 text-rose-700 hover:bg-rose-50 cursor-pointer">
+                ✕ Reject
+              </button>
+            </form>
+          </div>
+          {% endif %}
         </div>
-        <a href="{{ url_for('public.apply') }}" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs whitespace-nowrap">
-          Start AMC Now →
-        </a>
+        {% if latest_resp %}
+        <div class="bg-white/90 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700">
+          <span class="font-bold text-slate-900">Your Response ({{ latest_resp.created_at|datefmt }}):</span>
+          {{ latest_resp.details }}
+        </div>
+        {% endif %}
       </div>
       {% endif %}
 
@@ -139,6 +177,51 @@
           {% endif %}
         {% endfor %}
       </div>
+      {% endif %}
+
+      <!-- Customer Rating & Review Card -->
+      {% set rating_logs = e.history_logs | selectattr('action', 'equalto', 'Customer Rating & Review') | list %}
+      {% if rating_logs %}
+      {% set last_rating = rating_logs[0] %}
+      <div class="card p-4 bg-amber-50 border-amber-200 space-y-1.5">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-amber-800 block">Your Rating &amp; Review</span>
+        <div class="text-sm font-bold text-amber-950">{{ last_rating.details }}</div>
+        <div class="text-[11px] text-amber-700">Submitted {{ last_rating.created_at|datefmt }} · Shared with Admin</div>
+      </div>
+      {% else %}
+      <div class="card p-4 bg-amber-50/70 border-amber-200 space-y-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-900 block">Rate &amp; Review Our Service</span>
+          <p class="text-xs text-amber-800 mt-0.5">Your feedback goes directly to our Admin team.</p>
+        </div>
+        <form method="post" action="{{ url_for('portal.enquiry_rate', enq_id=e.id) }}" class="space-y-2.5 m-0">
+          <div class="flex items-center gap-1.5" id="enqDetailStars">
+            {% for s in [1,2,3,4,5] %}
+            <label class="cursor-pointer">
+              <input type="radio" name="rating" value="{{ s }}" {{ 'checked' if s == 5 }} class="sr-only peer" onchange="highlightStars('enqDetailStars', {{ s }})">
+              <span data-star="{{ s }}" class="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-amber-300 bg-white text-amber-500 text-base font-bold hover:bg-amber-100 transition">{{ '★' }}</span>
+            </label>
+            {% endfor %}
+          </div>
+          <textarea name="review" rows="2" placeholder="Write your review or feedback (optional)..."
+                    class="w-full px-3 py-2 text-xs rounded-xl border border-amber-200 bg-white focus:outline-none focus:border-amber-500"></textarea>
+          <button type="submit" class="w-full py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition cursor-pointer">
+            Submit Rating &amp; Review →
+          </button>
+        </form>
+      </div>
+      <script>
+      function highlightStars(groupId, val) {
+        var wrap = document.getElementById(groupId);
+        if (!wrap) return;
+        wrap.querySelectorAll('[data-star]').forEach(function(el) {
+          var n = parseInt(el.getAttribute('data-star'), 10);
+          el.style.backgroundColor = n <= val ? '#f59e0b' : '#fff';
+          el.style.color = n <= val ? '#fff' : '#f59e0b';
+        });
+      }
+      document.addEventListener('DOMContentLoaded', function() { highlightStars('enqDetailStars', 5); });
+      </script>
       {% endif %}
     </div>
   </div>

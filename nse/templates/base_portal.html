@@ -234,6 +234,71 @@ function dismissNotifModal() {
 
 {% include "_chat_widget.html" %}
 
+<!-- Post-Visit Rating & Review Popup Modal -->
+{% if pending_visit_review %}
+<div id="nseReviewModal" class="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-navy-950/50 backdrop-blur-sm" style="display:none;">
+  <div class="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-amber-200 overflow-hidden">
+    <div class="bg-gradient-to-r from-amber-500 to-amber-600 px-5 py-4 text-white flex items-center justify-between">
+      <div>
+        <h3 class="text-sm font-extrabold tracking-tight">Rate Your Recent Visit ★</h3>
+        <p class="text-[11px] text-amber-100">{{ pending_visit_review.reference }} — {{ pending_visit_review.title }}</p>
+      </div>
+      <button type="button" onclick="dismissReviewModal()" class="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition" aria-label="Close">✕</button>
+    </div>
+    <form method="post" action="{{ pending_visit_review.post_url }}" class="p-5 space-y-3.5 m-0">
+      <p class="text-xs text-slate-600">How was our technician's visit? Your rating &amp; review go directly to our Admin team.</p>
+      {% if pending_visit_review.kind == 'visit' %}
+      <input type="hidden" name="rating_behaviour" id="pop_r_beh" value="5">
+      <input type="hidden" name="rating_quality" id="pop_r_qua" value="5">
+      <input type="hidden" name="rating_punctuality" id="pop_r_pun" value="5">
+      <input type="hidden" name="rating_communication" id="pop_r_com" value="5">
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Overall Rating</label>
+        <select name="rating_overall" onchange="var v=this.value;['pop_r_beh','pop_r_qua','pop_r_pun','pop_r_com'].forEach(function(id){document.getElementById(id).value=v;});" class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-semibold">
+          <option value="5">★★★★★ (5/5 — Excellent)</option>
+          <option value="4">★★★★☆ (4/5 — Good)</option>
+          <option value="3">★★★☆☆ (3/5 — Average)</option>
+          <option value="2">★★☆☆☆ (2/5 — Needs Improvement)</option>
+          <option value="1">★☆☆☆☆ (1/5 — Poor)</option>
+        </select>
+      </div>
+      <textarea name="comments" rows="3" placeholder="Share your review or feedback for our Admin team..." class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"></textarea>
+      {% else %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">Overall Rating</label>
+        <select name="rating" class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-semibold">
+          <option value="5">★★★★★ (5/5 — Excellent)</option>
+          <option value="4">★★★★☆ (4/5 — Good)</option>
+          <option value="3">★★★☆☆ (3/5 — Average)</option>
+          <option value="2">★★☆☆☆ (2/5 — Needs Improvement)</option>
+          <option value="1">★☆☆☆☆ (1/5 — Poor)</option>
+        </select>
+      </div>
+      <textarea name="review" rows="3" placeholder="Share your review or feedback for our Admin team..." class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"></textarea>
+      {% endif %}
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" onclick="dismissReviewModal()" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Later</button>
+        <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs cursor-pointer">Submit Review →</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+(function() {
+  var key = 'nse_dismissed_review_{{ pending_visit_review.kind }}_{{ pending_visit_review.id }}';
+  if (!sessionStorage.getItem(key)) {
+    var m = document.getElementById('nseReviewModal');
+    if (m) setTimeout(function() { m.style.display = 'flex'; }, 450);
+  }
+})();
+function dismissReviewModal() {
+  var m = document.getElementById('nseReviewModal');
+  if (m) m.style.display = 'none';
+  sessionStorage.setItem('nse_dismissed_review_{{ pending_visit_review.kind }}_{{ pending_visit_review.id }}', '1');
+}
+</script>
+{% endif %}
+
 <script>
   function nseChime(){try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return;var c=new C(),notes=[[880,0],[1318.5,.12]];notes.forEach(function(n){var o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=n[0];o.connect(g);g.connect(c.destination);var t=c.currentTime+n[1];g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.3,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.5);o.start(t);o.stop(t+.55);});}catch(e){}}
   document.addEventListener('DOMContentLoaded',function(){if(!!document.querySelector('[data-nse-chime]')||new URLSearchParams(window.location.search).get('chime')==='1')nseChime();});

@@ -26,6 +26,23 @@
   </div>
   {% endif %}
 
+  <!-- Standalone 100% Money-Back Guarantee Banner (Top of Portal) -->
+  <div class="mb-5 bg-gradient-to-r from-amber-50 via-yellow-50 to-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex items-center justify-between flex-wrap gap-3 shadow-2xs">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-xl bg-amber-500 text-white grid place-items-center shrink-0 font-bold text-sm shadow-xs">★</div>
+      <div>
+        <div class="text-sm font-extrabold text-amber-950">100% Money-Back Guarantee*</div>
+        <p class="text-xs text-amber-800 mt-0.5">
+          *100% money-back guarantee subject to <a href="{{ url_for('public.policy') }}#terms-of-service" class="text-amber-950 font-semibold underline">Policy terms</a>.
+        </p>
+      </div>
+    </div>
+    <a href="{{ url_for('public.policy') }}#terms-of-service"
+       class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-100 text-amber-950 border border-amber-300 hover:bg-amber-200 transition whitespace-nowrap">
+      View Terms →
+    </a>
+  </div>
+
   <div class="flex items-center justify-between flex-wrap gap-3">
     <div>
       <h1 class="text-2xl font-extrabold text-navy-800">Welcome, {{ current_user.name }}</h1>
@@ -96,20 +113,16 @@
   </div>
   {% endif %}
 
-  <!-- Referral Reward & Money-Back Guarantee Note (Visible on every customer dashboard) -->
+  <!-- Referral Reward Note (Visible on every customer dashboard) -->
   <div class="mt-5 bg-gradient-to-r from-indigo-50 via-blue-50 to-sky-50 border border-indigo-200 rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3 shadow-2xs">
     <div class="flex items-center gap-3">
       <div class="w-9 h-9 rounded-xl bg-primary text-white grid place-items-center shrink-0 font-bold text-base shadow-xs">🎁</div>
       <div>
-        <div class="text-sm font-extrabold text-navy-900 flex items-center flex-wrap gap-2">
-          <span>Refer 2 Clients &amp; Get Your AMC Free!</span>
-          <span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-            ★ 100% Money-Back Guarantee*
-          </span>
+        <div class="text-sm font-extrabold text-navy-900">
+          Refer 2 Clients &amp; Get Your AMC Free!
         </div>
         <p class="text-xs text-slate-600 mt-0.5">
           Refer us to 2 clients — when they take an AMC with {{ COMPANY_NAME }}, your next AMC will be <strong>100% free</strong>.
-          <span class="text-[11px] text-slate-500 ml-1">*100% money-back guarantee subject to <a href="{{ url_for('public.policy') }}#terms-of-service" class="text-primary underline">Policy terms</a>.</span>
         </p>
       </div>
     </div>

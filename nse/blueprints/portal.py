@@ -1121,8 +1121,54 @@ def profile():
             flash("Profile updated successfully. Welcome to your Northern Star portal!", "success")
         return redirect(url_for("portal.dashboard"))
     from ..reminders import payment_reminders
+    from ..models import SavedProperty
     my_reminders = payment_reminders(customer_id=current_user.id)
-    return render_template("portal/profile.html", my_reminders=my_reminders)
+    try:
+        SavedProperty.__table__.create(db.engine, checkfirst=True)
+        saved_properties = SavedProperty.query.filter_by(customer_id=current_user.id).order_by(SavedProperty.created_at.desc()).all()
+    except Exception:
+        saved_properties = []
+    active_tab = request.args.get("tab", "details")
+    return render_template("portal/profile.html", my_reminders=my_reminders, saved_properties=saved_properties, active_tab=active_tab)
+
+
+@portal_bp.route("/properties/add", methods=["POST"], endpoint="property_add")
+@login_required
+@customer_required
+def property_add():
+    from ..models import SavedProperty
+    SavedProperty.__table__.create(db.engine, checkfirst=True)
+    f = request.form
+    site_name = (f.get("site_name") or "").strip()
+    site_address = (f.get("site_address") or "").strip()
+    if not site_name or not site_address:
+        flash("Property / Site Name and Full Address are required.", "danger")
+        return redirect(url_for("portal.profile", tab="properties"))
+    prop = SavedProperty(
+        customer_id=current_user.id,
+        site_name=site_name,
+        site_address=site_address,
+        area=(f.get("area") or "").strip(),
+        city=(f.get("city") or "Surat, Gujarat").strip(),
+        property_type=(f.get("property_type") or "Commercial").strip(),
+    )
+    db.session.add(prop)
+    db.session.commit()
+    flash(f"Saved property '{site_name}' to your profile.", "success")
+    return redirect(url_for("portal.profile", tab="properties"))
+
+
+@portal_bp.route("/properties/<int:prop_id>/delete", methods=["POST"], endpoint="property_delete")
+@login_required
+@customer_required
+def property_delete(prop_id):
+    from ..models import SavedProperty
+    prop = db.session.get(SavedProperty, prop_id)
+    if prop and prop.customer_id == current_user.id:
+        db.session.delete(prop)
+        db.session.commit()
+        flash("Saved property removed.", "info")
+    return redirect(url_for("portal.profile", tab="properties"))
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -1209,6 +1255,72 @@ def enquiry_detail(enq_id):
     return render_template("portal/enquiry_detail.html", e=e, attachments=attachments)
 
 
+@portal_bp.route("/enquiry/<int:enq_id>/rate", methods=["POST"], endpoint="enquiry_rate")
+@login_required
+@customer_required
+def enquiry_rate(enq_id):
+    """Customer submits a 1-5 star rating & review for an enquiry / completed visit; notifies Admin."""
+    from ..models import InquiryHistory
+    from ..utils import notify_managers, notify
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    phone_digits = "".join(filter(str.isdigit, current_user.phone or ""))
+    phone_last10 = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
+    owns = (
+        e.customer_id == current_user.id
+        or (current_user.phone and e.phone == current_user.phone)
+        or (phone_last10 and e.phone and phone_last10 in e.phone)
+    )
+    if not owns:
+        abort(404)
+
+    try:
+        rating = int(request.form.get("rating") or 0)
+    except (TypeError, ValueError):
+        rating = 0
+    if rating < 1 or rating > 5:
+        flash("Please select a rating from 1 to 5 stars.", "warning")
+        return redirect(request.referrer or url_for("portal.enquiry_detail", enq_id=e.id))
+
+    review = (request.form.get("review") or "").strip()
+    stars = "★" * rating + "☆" * (5 - rating)
+    details = f"{stars} ({rating}/5)" + (f" — {review}" if review else "")
+
+    db.session.add(InquiryHistory(
+        inquiry_id=e.id,
+        action="Customer Rating & Review",
+        actor_id=current_user.id,
+        actor_name=current_user.name,
+        details=details,
+    ))
+    db.session.add(CustomerJourneyEvent(
+        customer_id=current_user.id,
+        event_type="visit_rated",
+        description=f"Rated {e.ref_code} {rating}/5" + (f": {review[:80]}" if review else ""),
+        ref_type="enquiry",
+        ref_id=e.id,
+    ))
+    db.session.commit()
+
+    try:
+        notify_managers(
+            title=f"Customer Review ({rating}/5 ★) — {e.ref_code}",
+            body=f"{current_user.name} rated {e.ref_code} {rating}/5." + (f" \"{review[:120]}\"" if review else ""),
+            link=url_for("admin.enquiry_detail", enq_id=e.id),
+        )
+        if e.assigned_to_id:
+            notify(
+                e.assigned_to_id,
+                f"Customer Rating ({rating}/5 ★) — {e.ref_code}",
+                f"{current_user.name} rated your visit {rating}/5." + (f" \"{review[:100]}\"" if review else ""),
+                link=url_for("admin.enquiry_detail", enq_id=e.id),
+            )
+    except Exception:
+        pass
+
+    flash("Thank you! Your rating & review have been sent to our team.", "success")
+    return redirect(request.referrer or url_for("portal.enquiry_detail", enq_id=e.id))
+
+
 @portal_bp.route("/journey", endpoint="journey")
 @login_required
 @customer_required
@@ -1275,11 +1387,31 @@ def amc_requests():
               .filter_by(customer_id=current_user.id)
               .order_by(CustomerJourneyEvent.created_at.desc())
               .all())
+
+    inq_filters = [Enquiry.customer_id == current_user.id]
+    if current_user.phone:
+        inq_filters.append(Enquiry.phone == current_user.phone)
+        if phone_last10:
+            inq_filters.append(Enquiry.phone.ilike(f"%{phone_last10}%"))
+    customer_enqs = Enquiry.query.filter(or_(*inq_filters)).order_by(Enquiry.created_at.desc()).all()
+    amc_suggestions = []
+    for eq in customer_enqs:
+        logs = eq.history_logs or []
+        sugs = [h for h in logs if h.action == "AMC Suggested to Customer"]
+        if sugs:
+            resps = [h for h in logs if h.action in ("AMC Recommendation Accepted", "AMC Recommendation Declined", "AMC Price Negotiation Requested")]
+            amc_suggestions.append({
+                "enquiry": eq,
+                "suggestion": sugs[0],
+                "response": resps[0] if resps else None,
+            })
+
     return render_template("portal/amc_requests.html",
                            pending_requests=pending_requests,
                            active_contracts=active_contracts,
                            all_contracts=contracts,
-                           events=events)
+                           events=events,
+                           amc_suggestions=amc_suggestions)
 
 
 # ─────────────────────────────────────────────────────────────────

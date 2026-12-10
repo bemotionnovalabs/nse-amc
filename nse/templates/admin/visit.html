@@ -107,11 +107,20 @@
         <input type="date" name="scheduled_date" min="{{ today.isoformat() }}" value="{{ v.scheduled_date.isoformat() if v.scheduled_date }}" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300"></label>
       <label class="block"><span class="text-sm font-medium text-slate-700">Scheduled time</span>
         <input type="time" name="scheduled_time" value="{{ v.scheduled_time or '' }}" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300"></label>
-      <label class="block"><span class="text-sm font-medium text-slate-700">Technician</span>
-        <select name="technician_id" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300">
-          <option value="">— Unassigned —</option>
-          {% for t in techs %}<option value="{{ t.id }}" {{ 'selected' if v.technician_id==t.id }}>{{ t.name }}</option>{% endfor %}
-        </select></label>
+      <div class="sm:col-span-3">
+        <input type="hidden" name="technicians_submitted" value="1">
+        <span class="text-sm font-medium text-slate-700 block mb-1">Technician(s) <span class="text-xs text-slate-500 font-normal">(select one or multiple)</span></span>
+        {% set v_tech_ids = v.assigned_technician_ids %}
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-slate-50 rounded-lg border border-slate-200 p-2.5">
+          {% for t in techs %}
+          <label class="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+            <input type="checkbox" name="technician_ids" value="{{ t.id }}" {{ 'checked' if t.id in v_tech_ids }}
+                   class="rounded border-slate-300 text-navy-800 focus:ring-navy-800">
+            <span>{{ t.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
     </div>
 
     <label class="block"><span class="text-sm font-medium text-slate-700">Work done</span>

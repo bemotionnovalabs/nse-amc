@@ -23,7 +23,7 @@
       <select id="siteChoice" name="existing_site_id" class="mt-1.5 w-full px-3 py-2.5" onchange="toggleSite()">
         <option value="">— A new site —</option>
         {% for s in my_sites %}
-        <option value="{{ s.id }}"
+        <option value="{{ s.option_value if s.option_value is defined else s.id }}"
                 data-site-name="{{ s.site_name or '' }}"
                 data-area="{{ s.area or '' }}"
                 data-address="{{ s.site_address or '' }}"

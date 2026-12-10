@@ -25,7 +25,42 @@
   </div>
 
   {% if enquiries %}
-  <div class="space-y-5">
+  <!-- Search & Status Filter Bar -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-4 mb-5 shadow-2xs space-y-3">
+    <div class="relative">
+      <svg class="w-4 h-4 text-slate-400 absolute left-3 top-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input type="text" id="enqSearchInput" oninput="filterEnquiries()"
+             placeholder="Search by ENQ-..., subject, address, or requirement..."
+             class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-primary">
+    </div>
+    <div class="flex items-center gap-2 flex-wrap" id="enqFilterChips">
+      {% set cnt_all = enquiries|length %}
+      {% set cnt_active = enquiries|rejectattr('status', 'in', ['closed', 'responded'])|list|length %}
+      {% set cnt_new = enquiries|selectattr('status', 'equalto', 'new')|list|length %}
+      {% set cnt_visit = enquiries|selectattr('status', 'in', ['assigned', 'site_visit_scheduled', 'site_visit_in_progress', 'checklist_submitted'])|list|length %}
+      {% set cnt_quoted = enquiries|selectattr('status', 'equalto', 'quotation_generated')|list|length %}
+      {% set cnt_closed = enquiries|selectattr('status', 'in', ['closed', 'responded'])|list|length %}
+      {% for fkey, flabel, fcnt in [
+        ('all', 'All', cnt_all),
+        ('active', 'Active / Ongoing', cnt_active),
+        ('new', 'Submitted', cnt_new),
+        ('visit', 'Assigned / Visit', cnt_visit),
+        ('quoted', 'Quotation Ready', cnt_quoted),
+        ('closed', 'Closed', cnt_closed),
+      ] %}
+      <button type="button" data-filter="{{ fkey }}" onclick="setEnqFilter('{{ fkey }}', this)"
+              class="enq-chip px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer {{ 'bg-navy-900 text-white border-navy-900' if fkey == 'all' else 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100' }}">
+        {{ flabel }} ({{ fcnt }})
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div id="enqEmptyFilter" class="hidden bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500">
+    No enquiries match your current filter.
+  </div>
+
+  <div class="space-y-5" id="enqListWrap">
     {% for e in enquiries %}
     {% set st = e.status or 'new' %}
     {% set badge_info = {
@@ -39,33 +74,43 @@
       'closed': ('Closed', 'bg-slate-100 text-slate-600 border-slate-200')
     }.get(st, (st|replace('_', ' ')|title, 'bg-slate-100 text-slate-600 border-slate-200')) %}
 
-    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm hover:border-slate-300 transition">
-      <!-- Top Row: Reference + Status -->
-      <div class="flex items-center justify-between flex-wrap gap-2 pb-4 border-b border-slate-100">
-        <div class="flex items-center gap-3">
-          <span class="font-mono text-sm font-extrabold text-navy-900 px-3 py-1 bg-slate-100 rounded-lg">{{ e.ref_code }}</span>
-          <span class="text-xs text-slate-500">{{ e.created_at|datefmt }}</span>
+    <div class="enq-card bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:border-slate-300 transition"
+         data-status="{{ st }}"
+         data-search="{{ (e.ref_code ~ ' ' ~ (e.subject or '') ~ ' ' ~ (e.service_requirement or '') ~ ' ' ~ (e.address or '') ~ ' ' ~ (e.area or ''))|lower }}">
+      <!-- Compact Summary Row (Always Visible) -->
+      <div class="flex items-start justify-between flex-wrap gap-3">
+        <div class="space-y-1.5 min-w-0 flex-1">
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <span class="font-mono text-sm font-extrabold text-navy-900 px-3 py-1 bg-slate-100 rounded-lg">{{ e.ref_code }}</span>
+            <span class="text-xs text-slate-500">{{ e.created_at|datefmt }}</span>
+            <span class="text-xs font-semibold px-3 py-1 rounded-full border {{ badge_info[1] }}">
+              {{ badge_info[0] }}
+            </span>
+          </div>
+          <h3 class="text-base font-bold text-navy-900">{{ e.subject or e.service_requirement or 'Fire Safety Enquiry' }}</h3>
+          {% if e.address or e.area %}
+          <p class="text-xs text-slate-600 flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            <span>{{ e.address }}{% if e.area and e.area not in (e.address or '') %}, {{ e.area }}{% endif %}</span>
+            {% if e.latitude and e.longitude %}
+            <a href="https://maps.google.com/?q={{ e.latitude }},{{ e.longitude }}" target="_blank" class="text-primary underline ml-1 font-medium">Map ↗</a>
+            {% endif %}
+          </p>
+          {% endif %}
         </div>
-        <span class="text-xs font-semibold px-3 py-1 rounded-full border {{ badge_info[1] }}">
-          {{ badge_info[0] }}
-        </span>
+
+        <button type="button"
+                onclick="toggleEnquiryDetails({{ e.id }}, this)"
+                aria-expanded="false"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-navy-900 border border-slate-200 transition cursor-pointer shrink-0">
+          <span>See Details</span>
+          <svg class="w-3.5 h-3.5 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </div>
 
-      <!-- Main Enquiry Info -->
-      <div class="mt-4 grid md:grid-cols-3 gap-6">
+      <!-- Expandable Details (Hidden by default until See Details is clicked) -->
+      <div id="enq-details-{{ e.id }}" class="hidden mt-4 pt-4 border-t border-slate-100 grid md:grid-cols-3 gap-6">
         <div class="md:col-span-2 space-y-3">
-          <div>
-            <h3 class="text-base font-bold text-navy-900">{{ e.subject or e.service_requirement or 'Fire Safety Enquiry' }}</h3>
-            {% if e.address or e.area %}
-            <p class="text-xs text-slate-600 flex items-center gap-1.5 mt-1">
-              <svg class="w-3.5 h-3.5 text-slate-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-              <span>{{ e.address }}{% if e.area and e.area not in (e.address or '') %}, {{ e.area }}{% endif %}</span>
-              {% if e.latitude and e.longitude %}
-              <a href="https://maps.google.com/?q={{ e.latitude }},{{ e.longitude }}" target="_blank" class="text-primary underline ml-1 font-medium">Map ↗</a>
-              {% endif %}
-            </p>
-            {% endif %}
-          </div>
 
           <!-- Problem description / Requirement text -->
           {% if e.message %}
@@ -191,6 +236,32 @@
              class="block text-center text-xs font-bold text-primary bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl py-2.5 transition">
             View Full Details &amp; Live Updates →
           </a>
+
+          {% set rating_logs = e.history_logs | selectattr('action', 'equalto', 'Customer Rating & Review') | list %}
+          {% if rating_logs %}
+          <div class="bg-amber-50 p-3.5 rounded-xl border border-amber-200 text-xs">
+            <span class="font-bold text-amber-900 block">Your Rating &amp; Review</span>
+            <div class="text-amber-950 font-semibold mt-0.5">{{ rating_logs[0].details }}</div>
+          </div>
+          {% else %}
+          <div class="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200 space-y-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-900 block">Rate &amp; Review Visit</span>
+            <form method="post" action="{{ url_for('portal.enquiry_rate', enq_id=e.id) }}" class="space-y-2 m-0">
+              <select name="rating" class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-amber-200 bg-white font-semibold text-amber-950">
+                <option value="5">★★★★★ (5/5 — Excellent)</option>
+                <option value="4">★★★★☆ (4/5 — Good)</option>
+                <option value="3">★★★☆☆ (3/5 — Average)</option>
+                <option value="2">★★☆☆☆ (2/5 — Poor)</option>
+                <option value="1">★☆☆☆☆ (1/5 — Very Poor)</option>
+              </select>
+              <input type="text" name="review" placeholder="Write a quick review for Admin..."
+                     class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-amber-200 bg-white">
+              <button type="submit" class="w-full py-1.5 rounded-lg text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white transition cursor-pointer">
+                Submit Rating &amp; Review →
+              </button>
+            </form>
+          </div>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -217,5 +288,49 @@
   </div>
   {% endif %}
 </section>
+
+<script>
+var _activeEnqFilter = 'all';
+function setEnqFilter(key, btn) {
+  _activeEnqFilter = key;
+  document.querySelectorAll('.enq-chip').forEach(function(el) {
+    var on = el.getAttribute('data-filter') === key;
+    el.className = 'enq-chip px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ' +
+      (on ? 'bg-navy-900 text-white border-navy-900' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100');
+  });
+  filterEnquiries();
+}
+function filterEnquiries() {
+  var q = (document.getElementById('enqSearchInput')?.value || '').trim().toLowerCase();
+  var shown = 0;
+  document.querySelectorAll('.enq-card').forEach(function(card) {
+    var st = card.getAttribute('data-status') || '';
+    var txt = card.getAttribute('data-search') || '';
+    var matchStatus =
+      _activeEnqFilter === 'all' ||
+      (_activeEnqFilter === 'active' && st !== 'closed' && st !== 'responded') ||
+      (_activeEnqFilter === 'new' && st === 'new') ||
+      (_activeEnqFilter === 'visit' && ['assigned', 'site_visit_scheduled', 'site_visit_in_progress', 'checklist_submitted'].indexOf(st) !== -1) ||
+      (_activeEnqFilter === 'quoted' && st === 'quotation_generated') ||
+      (_activeEnqFilter === 'closed' && (st === 'closed' || st === 'responded'));
+    var matchText = !q || txt.indexOf(q) !== -1;
+    var vis = matchStatus && matchText;
+    card.style.display = vis ? '' : 'none';
+    if (vis) shown++;
+  });
+  var emptyEl = document.getElementById('enqEmptyFilter');
+  if (emptyEl) emptyEl.classList.toggle('hidden', shown > 0);
+}
+function toggleEnquiryDetails(id, btn) {
+  var panel = document.getElementById('enq-details-' + id);
+  if (!panel) return;
+  var isHidden = panel.classList.toggle('hidden');
+  var label = btn.querySelector('span');
+  var icon = btn.querySelector('svg');
+  if (label) label.textContent = isHidden ? 'See Details' : 'Hide Details';
+  if (icon) icon.style.transform = isHidden ? '' : 'rotate(180deg)';
+  btn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
+}
+</script>
 
 {% endblock %}

@@ -133,6 +133,14 @@ def apply():
     cu = db.session.get(User, current_user.id) if (current_user.is_authenticated and getattr(current_user, "role", None) == "customer") else None
     my_sites = (Contract.query.filter_by(customer_id=cu.id)
                 .order_by(Contract.created_at.desc()).all()) if cu else []
+    if cu:
+        try:
+            from ..models import SavedProperty
+            SavedProperty.__table__.create(db.engine, checkfirst=True)
+            saved_props = SavedProperty.query.filter_by(customer_id=cu.id).order_by(SavedProperty.created_at.desc()).all()
+            my_sites = list(saved_props) + list(my_sites)
+        except Exception:
+            pass
 
     if request.method == "POST":
         f = request.form
@@ -378,6 +386,14 @@ def enquiry(lead_category="enquiry"):
     lead_cat = lead_category if lead_category in ("enquiry", "inspection") else "enquiry"
     cu = db.session.get(User, current_user.id) if (current_user.is_authenticated and getattr(current_user, "role", None) == "customer") else None
     my_sites = (Contract.query.filter_by(customer_id=cu.id).order_by(Contract.created_at.desc()).all()) if cu else []
+    if cu:
+        try:
+            from ..models import SavedProperty
+            SavedProperty.__table__.create(db.engine, checkfirst=True)
+            saved_props = SavedProperty.query.filter_by(customer_id=cu.id).order_by(SavedProperty.created_at.desc()).all()
+            my_sites = list(saved_props) + list(my_sites)
+        except Exception:
+            pass
 
     if request.method == "POST":
         f = request.form

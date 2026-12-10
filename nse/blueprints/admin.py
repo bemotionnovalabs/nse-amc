@@ -14,12 +14,53 @@ from ..models import (User, AMCPlan, Contract, Visit, VisitPhoto, Equipment,
                       ServiceQuotationItem, VisitChecklistItem, InventoryItem,
                       HealthCheckReport, SystemCheckList, SupportTicket,
                       VisitDefect, Broadcast, Installment,
-                      ReworkItem, InquiryChecklistItem, InquiryPhoto, InquiryHistory, EnquiryVisit)
+                      ReworkItem, InquiryChecklistItem, InquiryPhoto, InquiryHistory, EnquiryVisit,
+                      contract_technicians, visit_technicians)
 from ..utils import (staff_required, admin_required, manager_required, save_upload, notify,
                      notify_staff, notify_team_leaders, notify_managers, whatsapp_url, public_url)
 from ..email_service import send_feedback_request, send_health_report_email
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/ops")
+
+
+def _ensure_tech_tables():
+    """Ensure multi-technician association tables exist without manual DB migration."""
+    contract_technicians.create(db.engine, checkfirst=True)
+    visit_technicians.create(db.engine, checkfirst=True)
+
+
+def _assign_contract_technicians(c, tech_ids, apply_to_visits=True):
+    """Assign one or more technicians to a contract and optionally its open visits."""
+    _ensure_tech_tables()
+    clean_ids = []
+    for tid in (tech_ids or []):
+        try:
+            val = int(tid)
+            if val and val not in clean_ids:
+                clean_ids.append(val)
+        except (ValueError, TypeError):
+            pass
+    prev_ids = {t.id for t in (c.assigned_technicians or [])}
+    if clean_ids:
+        users = User.query.filter(User.id.in_(clean_ids)).all()
+        by_id = {u.id: u for u in users}
+        c.assigned_technicians = [by_id[i] for i in clean_ids if i in by_id]
+    else:
+        c.assigned_technicians = []
+
+    if apply_to_visits:
+        for v in (c.visits or []):
+            if v.status in ("scheduled", "in_progress"):
+                v.set_technicians(clean_ids)
+
+    newly_added = [t for t in c.assigned_technicians if t.id not in prev_ids]
+    for t in newly_added:
+        notify(
+            t.id,
+            f"AMC Assigned — {c.reference}",
+            f"You have been assigned to AMC {c.reference} ({c.site_name or c.applicant_name or 'Site'}).",
+            link=url_for("admin.day_plan"),
+        )
 
 
 def _apply_reschedule(v, new_date):
@@ -849,6 +890,7 @@ def contract(contract_id):
     if current_user.is_technician and not (current_user.is_manager or current_user.is_admin):
         flash("Contracts access is reserved for operations and management.", "info")
         return redirect(url_for("admin.day_plan"))
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     techs = User.query.filter(User.role.in_(["technician", "admin"])).all()
     attachments = FormAttachment.query.filter(
@@ -862,6 +904,7 @@ def contract(contract_id):
 @login_required
 @manager_required
 def activate_contract(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     f = request.form
 
@@ -903,6 +946,13 @@ def activate_contract(contract_id):
             db.session.add(Visit(contract_id=c.id, visit_number=i + 1,
                                  scheduled_date=start + timedelta(days=interval * i),
                                  status="scheduled"))
+        db.session.flush()
+
+    tech_ids = f.getlist("technician_ids", type=int)
+    if not tech_ids and f.get("technician_id", type=int):
+        tech_ids = [f.get("technician_id", type=int)]
+    if tech_ids:
+        _assign_contract_technicians(c, tech_ids, apply_to_visits=True)
     # Journey log + confirmation to client (quote reviewed → contract live).
     if c.customer_id:
         db.session.add(CustomerJourneyEvent(
@@ -921,10 +971,29 @@ def activate_contract(contract_id):
     return redirect(url_for("admin.contract", contract_id=c.id))
 
 
+@admin_bp.route("/contract/<int:contract_id>/assign-technicians", methods=["POST"])
+@login_required
+@manager_required
+def assign_contract_technicians(contract_id):
+    """Assign one or multiple technicians to an accepted/active AMC contract."""
+    c = db.session.get(Contract, contract_id) or abort(404)
+    tech_ids = request.form.getlist("technician_ids", type=int)
+    apply_to_visits = request.form.get("apply_to_visits", "1") == "1"
+    _assign_contract_technicians(c, tech_ids, apply_to_visits=apply_to_visits)
+    db.session.commit()
+    names = ", ".join(t.name for t in c.assigned_technicians)
+    if names:
+        flash(f"Assigned {names} to {c.reference}" + (" and upcoming visits." if apply_to_visits else "."), "success")
+    else:
+        flash(f"Cleared technician assignment on {c.reference}.", "info")
+    return redirect(url_for("admin.contract", contract_id=c.id))
+
+
 @admin_bp.route("/contract/<int:contract_id>/add-visit", methods=["POST"])
 @login_required
 @manager_required
 def add_extra_visit(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     f = request.form
     label = (f.get("custom_label") or "").strip()
@@ -987,6 +1056,7 @@ def add_extra_visit(contract_id):
 @login_required
 @manager_required
 def contract_payment(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     c.payment_status = request.form.get("payment_status", c.payment_status)
     c.payment_mode = request.form.get("payment_mode", c.payment_mode)
@@ -1012,6 +1082,7 @@ def contract_payment(contract_id):
 @login_required
 @staff_required
 def visit(visit_id):
+    _ensure_tech_tables()
     v = db.session.get(Visit, visit_id) or abort(404)
     techs = User.query.filter(User.role.in_(["technician", "admin"])).all()
     if request.method == "POST":
@@ -1019,8 +1090,11 @@ def visit(visit_id):
         v.status = f.get("status", v.status)
         v.work_done = f.get("work_done")
         v.notes = f.get("notes")
-        if f.get("technician_id"):
-            v.technician_id = int(f.get("technician_id"))
+        tech_ids = f.getlist("technician_ids", type=int)
+        if not tech_ids and f.get("technician_id", type=int):
+            tech_ids = [f.get("technician_id", type=int)]
+        if "technician_ids" in f or "technician_id" in f or f.get("technicians_submitted") == "1":
+            v.set_technicians(tech_ids)
         if f.get("scheduled_date"):
             new_date = datetime.strptime(f.get("scheduled_date"), "%Y-%m-%d").date()
             _apply_reschedule(v, new_date)
@@ -1339,6 +1413,7 @@ def reschedule_visit(visit_id):
 @login_required
 @manager_required
 def add_equipment(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     f = request.form
     e = Equipment(
@@ -1386,6 +1461,7 @@ def add_refill(equip_id):
 @login_required
 @manager_required
 def new_quotation(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     if request.method == "POST":
         f = request.form
@@ -3564,6 +3640,7 @@ def ticket_detail(ticket_id):
 @staff_required
 def day_plan():
     """Today's, tomorrow's, and this week's visits + inspections assigned to the logged-in technician."""
+    _ensure_tech_tables()
     tomorrow = date.today() + timedelta(days=1)
     today    = date.today()
     week_end = today + timedelta(days=7)
@@ -3577,7 +3654,10 @@ def day_plan():
         Visit.status.in_(["scheduled", "in_progress"]),
     )
     if not current_user.is_manager:
-        visit_q = visit_q.filter(Visit.technician_id == current_user.id)
+        visit_q = visit_q.filter(or_(
+            Visit.technician_id == current_user.id,
+            Visit.technicians.any(User.id == current_user.id),
+        ))
     all_visits = visit_q.order_by(Visit.scheduled_date).all()
     today_visits = [v for v in all_visits if v.scheduled_date == today]
     tomorrow_visits = [v for v in all_visits if v.scheduled_date == tomorrow]
@@ -3635,8 +3715,9 @@ def day_plan():
 @staff_required
 def confirm_visit(visit_id):
     """Technician accepts or rejects a visit in their day plan."""
+    _ensure_tech_tables()
     v = db.session.get(Visit, visit_id) or abort(404)
-    if v.technician_id != current_user.id:
+    if current_user.id not in v.assigned_technician_ids:
         abort(403)
 
     action = request.form.get("action")
@@ -4053,6 +4134,7 @@ def broadcast_send(broadcast_id):
 @login_required
 @manager_required
 def contract_installments(contract_id):
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     f = request.form
     n = max(1, min(12, int(f.get("count") or 4)))
@@ -4222,6 +4304,7 @@ def confirm_cash_received(contract_id):
         flash("Only a manager or admin can confirm cash receipt.", "danger")
         return redirect(url_for("admin.contract", contract_id=contract_id))
 
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     amount = c.cash_collected_amount or c.price or 0
     c.cash_collection_status = "confirmed"
@@ -4320,6 +4403,7 @@ def quotation_confirm_cash_received(quote_id):
 @manager_required
 def send_payment_reminder(contract_id):
     """Delayed payment reminder (Notes C & D): Auto-reminders after visit 1 is completed."""
+    _ensure_tech_tables()
     c = db.session.get(Contract, contract_id) or abort(404)
     info = c.post_visit_payment_info
     v_num = info.get("visit_number") or 1
