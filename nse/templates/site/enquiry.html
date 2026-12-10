@@ -161,15 +161,13 @@
       }
     } else {
       if (siteNameInput) siteNameInput.value = '';
-      if (areaInput) areaInput.value = {{ (cu.area or '')| tojson if cu else "''" }
-    };
-    if (addressInput) addressInput.value = {{ (cu.address or '')| tojson if cu else "''" }
-  };
-  if (latInput) latInput.value = '';
-  if (lngInput) lngInput.value = '';
-  if (locStatus) locStatus.innerHTML = '';
+      if (areaInput) areaInput.value = {{ (cu.area or '')|tojson if cu else "''" }};
+      if (addressInput) addressInput.value = {{ (cu.address or '')|tojson if cu else "''" }};
+      if (latInput) latInput.value = '';
+      if (lngInput) lngInput.value = '';
+      if (locStatus) locStatus.innerHTML = '';
+    }
   }
-}
   (function () {
     var btn = document.getElementById('useLocationBtn');
     if (!btn) return;
