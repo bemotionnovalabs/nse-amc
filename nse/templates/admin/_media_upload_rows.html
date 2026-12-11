@@ -1,0 +1,59 @@
+{# Reusable Multi Image & Video Upload with Per-File Note #}
+<div class="bg-slate-50 rounded-2xl border border-dashed border-slate-300 p-4 space-y-3" data-media-upload-box>
+  <div class="flex items-center justify-between flex-wrap gap-2">
+    <div>
+      <label class="block text-sm font-bold text-navy-900">Upload Images &amp; Videos (with Note for Each)</label>
+      <p class="text-xs text-slate-500">Attach site photos or videos and write an individual note/observation for each file.</p>
+    </div>
+    <button type="button" onclick="addMediaUploadRow(this)"
+            class="px-3 py-1.5 rounded-xl bg-navy-800 hover:bg-navy-700 text-white text-xs font-bold cursor-pointer">
+      + Add Another Image / Video
+    </button>
+  </div>
+
+  <div class="space-y-2.5" data-media-rows>
+    <div class="media-upload-row bg-white rounded-xl border border-slate-200 p-3 grid sm:grid-cols-12 gap-2.5 items-center">
+      <div class="sm:col-span-5">
+        <input type="file" name="media_files" accept="image/*,video/*"
+               class="w-full text-xs text-slate-600 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-navy-900 hover:file:bg-slate-200">
+      </div>
+      <div class="sm:col-span-6">
+        <input type="text" name="media_notes" placeholder="Note for this image / video (e.g. Hydrant valve leak)..."
+               class="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
+      </div>
+      <div class="sm:col-span-1 text-right">
+        <button type="button" onclick="removeMediaUploadRow(this)" title="Remove"
+                class="text-xs font-bold text-slate-400 hover:text-red-600 px-2 py-1 cursor-pointer">&times;</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+if (!window.addMediaUploadRow) {
+  window.addMediaUploadRow = function(btn) {
+    var box = btn.closest('[data-media-upload-box]');
+    var container = box ? box.querySelector('[data-media-rows]') : null;
+    if (!container) return;
+    var row = document.createElement('div');
+    row.className = 'media-upload-row bg-white rounded-xl border border-slate-200 p-3 grid sm:grid-cols-12 gap-2.5 items-center';
+    row.innerHTML =
+      '<div class="sm:col-span-5"><input type="file" name="media_files" accept="image/*,video/*" class="w-full text-xs text-slate-600 file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-100 file:text-navy-900 hover:file:bg-slate-200"></div>' +
+      '<div class="sm:col-span-6"><input type="text" name="media_notes" placeholder="Note for this image / video..." class="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"></div>' +
+      '<div class="sm:col-span-1 text-right"><button type="button" onclick="removeMediaUploadRow(this)" title="Remove" class="text-xs font-bold text-slate-400 hover:text-red-600 px-2 py-1 cursor-pointer">&times;</button></div>';
+    container.appendChild(row);
+  };
+  window.removeMediaUploadRow = function(btn) {
+    var box = btn.closest('[data-media-upload-box]');
+    var rows = box ? box.querySelectorAll('.media-upload-row') : [];
+    if (rows.length <= 1) {
+      var r = btn.closest('.media-upload-row');
+      if (r) {
+        r.querySelectorAll('input').forEach(function(inp){ inp.value = ''; });
+      }
+      return;
+    }
+    btn.closest('.media-upload-row').remove();
+  };
+}
+</script>

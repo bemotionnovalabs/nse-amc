@@ -98,11 +98,7 @@
     <div class="card p-6">
       <label class="block text-sm"><span class="text-ink-muted">General remarks / observations</span>
         <textarea name="general_remarks" rows="3" class="w-full mt-1 px-3 py-2 rounded-lg border border-hairline">{{ s.general_remarks if s else '' }}</textarea></label>
-      <label class="block text-sm mt-4"><span class="text-ink-muted">Status</span>
-        <select name="status" class="mt-1 px-3 py-2 rounded-lg border border-hairline">
-          <option value="draft" {{ 'selected' if s and s.status=='draft' }}>Draft (in progress)</option>
-          <option value="completed" {{ 'selected' if s and s.status=='completed' }}>Completed</option>
-        </select></label>
+      <input type="hidden" name="status" value="completed">
     </div>
 
     <!-- Actions -->

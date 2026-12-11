@@ -94,9 +94,13 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
         Health Reports
       </a>
+      <a href="{{ url_for('admin.amc_visits') }}" class="snav {{ 'active' if _ep == 'admin.amc_visits' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01"/></svg>
+        AMC Visits
+      </a>
       <a href="{{ url_for('admin.repair_visits') }}" class="snav {{ 'active' if _ep == 'admin.repair_visits' }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
-        Repair Visits
+        Service Visits
       </a>
       {% else %}
 
@@ -106,24 +110,32 @@
       </a>
 
       <div class="snav-section">Operations</div>
-      <a href="{{ url_for('admin.enquiries') }}" class="snav {{ 'active' if _ep in ('admin.enquiries', 'admin.enquiry_detail', 'admin.enquiry_new', 'admin.enquiry_checklist') }}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
-        <span style="flex:1;">Enquiries</span>
-        {% if open_enquiry_count %}<span style="background:#f59e0b;color:#18181b;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_enquiry_count }}</span>{% endif %}
-      </a>
-      <a href="{{ url_for('admin.contracts') }}" class="snav {{ 'active' if _ep in ('admin.contracts','admin.contract','admin.amc_module','admin.activate_contract') }}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
-        Contracts
-      </a>
       <a href="{{ url_for('admin.leads') }}" class="snav {{ 'active' if _ep in ('admin.leads','admin.lead_detail','admin.lead_decide','admin.schedule_inspection') }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14M5 12h14"/></svg>
         <span style="flex:1;">Leads</span>
         {% if open_lead_count %}<span style="background:#f59e0b;color:#18181b;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_lead_count }}</span>{% endif %}
       </a>
+      <a href="{{ url_for('admin.enquiries') }}" class="snav {{ 'active' if _ep in ('admin.enquiries', 'admin.enquiry_detail', 'admin.enquiry_new', 'admin.enquiry_checklist') }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
+        <span style="flex:1;">Enquiry</span>
+        {% if open_enquiry_count %}<span style="background:#f59e0b;color:#18181b;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_enquiry_count }}</span>{% endif %}
+      </a>
+      <a href="{{ url_for('admin.inspection_requests') }}" class="snav {{ 'active' if _ep == 'admin.inspection_requests' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+        <span style="flex:1;">Inspection Requests</span>
+      </a>
+      <a href="{{ url_for('admin.amc_requests') }}" class="snav {{ 'active' if _ep == 'admin.amc_requests' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span style="flex:1;">AMC Requests</span>
+      </a>
       <a href="{{ url_for('sq.list_quotations') }}" class="snav {{ 'active' if _ep in ('sq.list_quotations','sq.detail_quotation','sq.new_quotation','sq.edit_quotation') }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 3h16v18l-4-3-4 3-4-3-4 3z"/><path d="M8 8h8M8 12h5"/></svg>
         <span style="flex:1;">Quotations</span>
         {% if sq_action_count %}<span style="background:#f59e0b;color:#18181b;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ sq_action_count }}</span>{% endif %}
+      </a>
+      <a href="{{ url_for('admin.contracts') }}" class="snav {{ 'active' if _ep in ('admin.contracts','admin.contract','admin.amc_module','admin.activate_contract') }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+        Contracts
       </a>
       {% if current_user.is_manager %}
       <a href="{{ url_for('admin.renewals') }}" class="snav {{ 'active' if _ep in ('admin.renewals','admin.renew_contract') }}">
@@ -131,23 +143,25 @@
         <span style="flex:1;">Renewals</span>
         {% if renewal_reminder_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ renewal_reminder_count }}</span>{% endif %}
       </a>
-      {% endif %}
-      <a href="{{ url_for('admin.requests_list') }}" class="snav {{ 'active' if _ep in ('admin.requests_list','admin.service_request') }}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7z"/><path d="M12 9v3M12 15h.01"/></svg>
-        Service Requests
-      </a>
-      <a href="{{ url_for('admin.tickets') }}" class="snav {{ 'active' if _ep in ('admin.tickets','admin.ticket_detail') }}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
-        <span style="flex:1;">Complaints</span>
-        {% if open_ticket_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_ticket_count }}</span>{% endif %}
-      </a>
-      {% if current_user.is_manager %}
       <a href="{{ url_for('admin.reminders') }}" class="snav {{ 'active' if _ep == 'admin.reminders' }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
         <span style="flex:1;">Reminders</span>
         {% if payment_reminder_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ payment_reminder_count }}</span>{% endif %}
       </a>
       {% endif %}
+      <a href="{{ url_for('admin.tickets') }}" class="snav {{ 'active' if _ep in ('admin.tickets','admin.ticket_detail') }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+        <span style="flex:1;">Complaints</span>
+        {% if open_ticket_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_ticket_count }}</span>{% endif %}
+      </a>
+      <a href="{{ url_for('admin.project_complaints') }}" class="snav {{ 'active' if _ep == 'admin.project_complaints' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/><path d="M12 11v3M12 17h.01"/></svg>
+        <span style="flex:1;">Project Complaints</span>
+      </a>
+      <a href="{{ url_for('admin.requests_list') }}" class="snav {{ 'active' if _ep in ('admin.requests_list','admin.service_request') }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2a7 7 0 00-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 00-7-7z"/><path d="M12 9v3M12 15h.01"/></svg>
+        Service / Emergency
+      </a>
 
       <div class="snav-section">Field & Site</div>
       <a href="{{ url_for('admin.surveys') }}" class="snav {{ 'active' if _ep in ('admin.surveys','admin.survey','admin.survey_to_quote') }}">
@@ -158,9 +172,13 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
         Health Reports
       </a>
+      <a href="{{ url_for('admin.amc_visits') }}" class="snav {{ 'active' if _ep == 'admin.amc_visits' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01"/></svg>
+        AMC Visits
+      </a>
       <a href="{{ url_for('admin.repair_visits') }}" class="snav {{ 'active' if _ep == 'admin.repair_visits' }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
-        Repair Visits
+        Service Visits
       </a>
       {% endif %}
 
@@ -179,6 +197,10 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
         <span style="flex:1;">Complaints</span>
         {% if open_ticket_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_ticket_count }}</span>{% endif %}
+      </a>
+      <a href="{{ url_for('admin.project_complaints') }}" class="snav {{ 'active' if _ep == 'admin.project_complaints' }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/><path d="M12 11v3M12 17h.01"/></svg>
+        <span style="flex:1;">Project Complaints</span>
       </a>
       {% endif %}
 
@@ -199,12 +221,18 @@
       </a>
       {% endif %}
 
-      {% if current_user.is_admin %}
+      {% if current_user.is_manager %}
       <div class="snav-section">Administration</div>
+      <a href="{{ url_for('admin.users_list') }}" class="snav {{ 'active' if _ep in ('admin.users_list','admin.user_detail') }}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+        Users
+      </a>
+      {% if current_user.is_admin %}
       <a href="{{ url_for('admin.broadcasts') }}" class="snav {{ 'active' if _ep in ('admin.broadcasts','admin.broadcast_send','admin.broadcast_new') }}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 11l18-8-8 18-2-8z"/></svg>
         Broadcast
       </a>
+      {% endif %}
       {% endif %}
 
       <div class="snav-section">Personal</div>

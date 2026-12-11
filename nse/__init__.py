@@ -171,57 +171,35 @@ def create_app(config_class=Config, root=None):
             if getattr(current_user, "role", None) == "customer":
                 try:
                     from flask import url_for
-                    from .models import Visit, Contract, VisitFeedback, Enquiry
+                    from .models import Enquiry
                     from sqlalchemy import or_
-                    unrated_visit = (
-                        Visit.query.join(Contract, Visit.contract_id == Contract.id)
-                        .outerjoin(VisitFeedback, VisitFeedback.visit_id == Visit.id)
-                        .filter(
-                            Contract.customer_id == current_user.id,
-                            Visit.status == "completed",
-                            VisitFeedback.id.is_(None),
+                    p_digits = "".join(filter(str.isdigit, current_user.phone or ""))
+                    p_last10 = p_digits[-10:] if len(p_digits) >= 10 else p_digits
+                    e_filters = [Enquiry.customer_id == current_user.id]
+                    if current_user.phone:
+                        e_filters.append(Enquiry.phone == current_user.phone)
+                        if p_last10:
+                            e_filters.append(Enquiry.phone.ilike(f"%{p_last10}%"))
+                    enqs = (
+                        Enquiry.query.filter(
+                            or_(*e_filters),
+                            Enquiry.status.in_(["closed", "completed"]),
                         )
-                        .order_by(Visit.completed_date.desc().nullslast(), Visit.id.desc())
-                        .first()
+                        .order_by(Enquiry.created_at.desc())
+                        .limit(15)
+                        .all()
                     )
-                    if unrated_visit:
-                        pending_visit_review = {
-                            "kind": "visit",
-                            "id": unrated_visit.id,
-                            "reference": f"{unrated_visit.contract.reference} (Visit #{unrated_visit.visit_number})",
-                            "title": unrated_visit.contract.site_name or "AMC Service Visit",
-                            "post_url": url_for("public.visit_feedback", visit_id=unrated_visit.id),
-                        }
-                    else:
-                        p_digits = "".join(filter(str.isdigit, current_user.phone or ""))
-                        p_last10 = p_digits[-10:] if len(p_digits) >= 10 else p_digits
-                        e_filters = [Enquiry.customer_id == current_user.id]
-                        if current_user.phone:
-                            e_filters.append(Enquiry.phone == current_user.phone)
-                            if p_last10:
-                                e_filters.append(Enquiry.phone.ilike(f"%{p_last10}%"))
-                        enqs = (
-                            Enquiry.query.filter(or_(*e_filters))
-                            .order_by(Enquiry.created_at.desc())
-                            .limit(15)
-                            .all()
-                        )
-                        for eq in enqs:
-                            has_completed_visit = (
-                                eq.visit_completed_at is not None
-                                or eq.status in ("checklist_submitted", "quotation_generated", "closed", "responded")
-                                or any(rv.status == "completed" for rv in (eq.repair_visits or []))
-                            )
-                            already_rated = any(h.action == "Customer Rating & Review" for h in (eq.history_logs or []))
-                            if has_completed_visit and not already_rated:
-                                pending_visit_review = {
-                                    "kind": "enquiry",
-                                    "id": eq.id,
-                                    "reference": eq.ref_code,
-                                    "title": eq.subject or eq.service_requirement or "Site Visit",
-                                    "post_url": url_for("portal.enquiry_rate", enq_id=eq.id),
-                                }
-                                break
+                    for eq in enqs:
+                        already_rated = any(h.action == "Customer Rating & Review" for h in (eq.history_logs or []))
+                        if not already_rated:
+                            pending_visit_review = {
+                                "kind": "enquiry",
+                                "id": eq.id,
+                                "reference": eq.ref_code,
+                                "title": eq.subject or eq.service_requirement or "Enquiry",
+                                "post_url": url_for("portal.enquiry_rate", enq_id=eq.id),
+                            }
+                            break
                 except Exception:
                     pending_visit_review = None
             now = _t.time()

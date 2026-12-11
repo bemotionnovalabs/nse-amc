@@ -20,8 +20,15 @@
         <p class="text-ink font-semibold">{{ ticket.title }}</p>
         <p class="text-xs text-ink-subtle mt-1">
           Raised on {{ ticket.created_at.strftime('%d %b %Y at %H:%M') }}
-          {% if ticket.contract %} · {{ ticket.contract.reference }}{% endif %}
+          {% if ticket.contract %} · {{ ticket.contract.reference }}{% elif ticket.enquiry %} · {{ ticket.enquiry.ref_code }}{% endif %}
         </p>
+        {% if ticket.complaint_scope or ticket.complaint_against or ticket.complaint_reason %}
+        <div class="flex flex-wrap gap-1.5 mt-2 text-xs">
+          {% if ticket.complaint_scope %}<span class="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200">{{ ticket.scope_label }}</span>{% endif %}
+          {% if ticket.complaint_against %}<span class="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-800 border border-purple-200">Against: {{ ticket.against_label }}</span>{% endif %}
+          {% if ticket.complaint_reason %}<span class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">Reason: {{ ticket.complaint_reason }}</span>{% endif %}
+        </div>
+        {% endif %}
       </div>
       <div class="flex items-center gap-2 flex-wrap">
         <a href="tel:{{ EMERGENCY_HOTLINE }}" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-600 hover:bg-red-700 text-white shadow-xs">

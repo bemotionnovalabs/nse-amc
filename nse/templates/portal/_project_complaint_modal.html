@@ -1,0 +1,167 @@
+{# Reusable Project Complaint Modal — supports pre-bound contract (c), pre-bound enquiry (e), or full selector (tickets.html) #}
+<div id="{{ modal_id|default('projectComplaintModal') }}" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto border border-slate-200">
+    <div class="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100 sticky top-0 bg-white z-10">
+      <div>
+        <h2 class="font-bold text-navy-900 text-base">File a Project Complaint</h2>
+        {% if bound_contract is defined and bound_contract %}
+        <p class="text-xs text-slate-500 mt-0.5">Project: <strong class="text-navy-800">{{ bound_contract.reference }}</strong>{% if bound_contract.site_name %} · {{ bound_contract.site_name }}{% endif %}</p>
+        {% elif bound_enquiry is defined and bound_enquiry %}
+        <p class="text-xs text-slate-500 mt-0.5">Project: <strong class="text-navy-800">{{ bound_enquiry.ref_code }}</strong>{% if bound_enquiry.subject %} · {{ bound_enquiry.subject }}{% endif %}</p>
+        {% else %}
+        <p class="text-xs text-slate-500 mt-0.5">Select the project, whether it is for a visit or whole project, who it is against, and the reason.</p>
+        {% endif %}
+      </div>
+      <button type="button" onclick="document.getElementById('{{ modal_id|default('projectComplaintModal') }}').classList.add('hidden')"
+              class="text-slate-400 hover:text-slate-700 text-xl leading-none px-1 cursor-pointer">&times;</button>
+    </div>
+
+    <form method="post" action="{{ url_for('portal.raise_ticket') }}" enctype="multipart/form-data" class="p-6 space-y-4 bg-white">
+      {% if bound_contract is defined and bound_contract %}
+      <input type="hidden" name="contract_id" value="{{ bound_contract.id }}">
+      {% elif bound_enquiry is defined and bound_enquiry %}
+      <input type="hidden" name="enquiry_id" value="{{ bound_enquiry.id }}">
+      {% elif contracts or enquiries %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Project / Site <span class="text-red-500">*</span></label>
+        <select name="project_ref" id="pc_project_ref" onchange="pcUpdateVisits()" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+          <option value="">— General / Not specific to a project —</option>
+          {% if contracts %}
+          <optgroup label="AMC Contracts / Projects">
+            {% for c_opt in contracts %}
+            <option value="contract:{{ c_opt.id }}"
+                    data-visits='[{% for v in c_opt.visits %}{"id":{{ v.id }},"label":{{ (v.label ~ (" (" ~ v.scheduled_date.strftime("%d %b %Y") ~ ")" if v.scheduled_date else ""))|tojson }}}{{ "," if not loop.last }}{% endfor %}]'>
+              {{ c_opt.reference }}{% if c_opt.site_name %} — {{ c_opt.site_name }}{% endif %}
+            </option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+          {% if enquiries %}
+          <optgroup label="Enquiry Projects">
+            {% for e_opt in enquiries %}
+            <option value="enquiry:{{ e_opt.id }}">{{ e_opt.ref_code }} — {{ e_opt.subject or e_opt.service_requirement or 'Enquiry' }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endif %}
+        </select>
+      </div>
+      {% endif %}
+
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Complaint Scope <span class="text-red-500">*</span></label>
+          <select name="complaint_scope" id="pc_scope_{{ modal_id|default('projectComplaintModal') }}"
+                  onchange="pcToggleVisit('{{ modal_id|default('projectComplaintModal') }}')"
+                  required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+            <option value="whole_project">For the Whole Project</option>
+            <option value="visit">For a Specific Visit</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Complaint Against <span class="text-red-500">*</span></label>
+          <select name="complaint_against" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+            <option value="technician">Technician</option>
+            <option value="admin">Admin / Management</option>
+            <option value="both">Both (Technician &amp; Admin)</option>
+            <option value="service_quality">Equipment / Service Quality</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="pc_visit_wrap_{{ modal_id|default('projectComplaintModal') }}" class="hidden">
+        <label class="block text-xs font-bold text-slate-700 mb-1">Which Visit?</label>
+        <select name="visit_id" id="pc_visit_select_{{ modal_id|default('projectComplaintModal') }}" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+          <option value="">— Select visit (optional) —</option>
+          {% if bound_contract is defined and bound_contract %}
+            {% for v in bound_contract.visits %}
+            <option value="{{ v.id }}">{{ v.label }}{% if v.scheduled_date %} ({{ v.scheduled_date.strftime('%d %b %Y') }}){% endif %}</option>
+            {% endfor %}
+          {% endif %}
+        </select>
+      </div>
+
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Reason <span class="text-red-500">*</span></label>
+          <select name="complaint_reason" required
+                  onchange="var o=document.getElementById('pc_reason_other_{{ modal_id|default('projectComplaintModal') }}'); if(o){o.classList.toggle('hidden', this.value!=='Other');}"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+            <option value="Delayed / Missed Visit">Delayed / Missed Visit</option>
+            <option value="Technician Behaviour">Technician Behaviour</option>
+            <option value="Incomplete / Poor Work">Incomplete / Poor Work</option>
+            <option value="Admin / Communication Delay">Admin / Communication Delay</option>
+            <option value="Billing / Quotation Issue">Billing / Quotation Issue</option>
+            <option value="Equipment / Safety Issue">Equipment / Safety Issue</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Priority</label>
+          <select name="priority" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+            <option value="normal">Normal</option>
+            <option value="high">High / Urgent</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="pc_reason_other_{{ modal_id|default('projectComplaintModal') }}" class="hidden">
+        <input type="text" name="complaint_reason_other" placeholder="Specify your reason…"
+               class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm">
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Subject / Title <span class="text-red-500">*</span></label>
+        <input name="title" required placeholder="e.g. Technician did not inspect pump room"
+               class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm">
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Problem Details <span class="text-red-500">*</span></label>
+        <textarea name="description" required rows="3" placeholder="Explain the problem in detail…"
+                  class="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"></textarea>
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">Attach Photo / Video (optional)</label>
+        <input type="file" name="attachments" multiple accept="image/*,video/*"
+               class="w-full text-xs text-slate-600">
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('{{ modal_id|default('projectComplaintModal') }}').classList.add('hidden')"
+                class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">Cancel</button>
+        <button type="submit" class="px-5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold shadow-xs cursor-pointer">Submit Complaint</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function pcToggleVisit(mid) {
+  var sc = document.getElementById('pc_scope_' + mid);
+  var wrap = document.getElementById('pc_visit_wrap_' + mid);
+  if (sc && wrap) {
+    wrap.classList.toggle('hidden', sc.value !== 'visit');
+  }
+}
+function pcUpdateVisits() {
+  var sel = document.getElementById('pc_project_ref');
+  var vsel = document.getElementById('pc_visit_select_raiseModal');
+  if (!sel || !vsel) return;
+  var opt = sel.options[sel.selectedIndex];
+  var raw = opt ? opt.getAttribute('data-visits') : null;
+  vsel.innerHTML = '<option value="">— Select visit (optional) —</option>';
+  if (raw) {
+    try {
+      JSON.parse(raw).forEach(function (v) {
+        var o = document.createElement('option');
+        o.value = v.id;
+        o.textContent = v.label;
+        vsel.appendChild(o);
+      });
+    } catch (e) {}
+  }
+}
+</script>

@@ -37,7 +37,7 @@
           ✓ Accept &amp; Start AMC ({{ sq.grand_total|rupees }})
         </button>
         <button type="button" onclick="document.getElementById('declineAmcModal').classList.remove('hidden')" class="px-3.5 py-2 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 font-semibold rounded-xl text-xs transition cursor-pointer">
-          Accept Without AMC
+          Accept One-Time Service Only
         </button>
         {% else %}
         <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer">
@@ -63,7 +63,7 @@
   <div id="declineAmcModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-ink">Accept Quotation Without AMC</h3>
+        <h3 class="text-base font-bold text-ink">Accept Quotation (One-Time Service / Visit Only)</h3>
         <button type="button" onclick="document.getElementById('declineAmcModal').classList.add('hidden')" class="text-slate-400 hover:text-ink text-lg leading-none cursor-pointer">&times;</button>
       </div>
       <p class="text-xs text-ink-muted">Any AMC charges will be removed from your payable total. Please let us know why you're not opting for an Annual Maintenance Contract right now:</p>
@@ -73,7 +73,7 @@
           <label class="block text-xs font-semibold text-ink-muted mb-1">Reason for Not Taking AMC <span class="text-red-500">*</span></label>
           <select name="decline_amc_reason" required class="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white">
             <option value="">— Select reason —</option>
-            <option value="Need one-time inspection / repair only">Need one-time inspection / repair only</option>
+            <option value="Need one-time inspection / service only">Need one-time inspection / service only</option>
             <option value="Already have an existing AMC provider">Already have an existing AMC provider</option>
             <option value="Budget / cost concern">Budget / cost concern</option>
             <option value="Will decide on AMC later">Will decide on AMC later</option>
@@ -86,7 +86,7 @@
         </div>
         <div class="flex items-center justify-end gap-2 pt-2">
           <button type="button" onclick="document.getElementById('declineAmcModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
-          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer">Confirm &amp; Accept Without AMC</button>
+          <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs cursor-pointer">Confirm &amp; Accept (Service Only)</button>
         </div>
       </form>
     </div>
@@ -188,7 +188,7 @@
             Accept &amp; Start AMC ({{ sq.grand_total|rupees }})
           </button>
           <button type="button" onclick="document.getElementById('declineAmcModal').classList.remove('hidden')" class="px-4 py-2.5 bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50 font-semibold rounded-xl text-xs transition cursor-pointer">
-            Accept Quotation Only (No AMC)
+            Accept Quotation Only (One-Time Service / Visit)
           </button>
           {% else %}
           <button type="submit" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-sm transition flex items-center gap-2 cursor-pointer">

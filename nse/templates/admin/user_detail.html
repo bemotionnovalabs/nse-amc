@@ -1,0 +1,177 @@
+{% extends "base_ops.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}{{ u.name }} — User Profile & Activity{% endblock %}
+{% block content %}
+<section class="max-w-6xl mx-auto px-4 py-8">
+  <a href="{{ url_for('admin.users_list') }}" class="text-sm text-slate-500 hover:text-navy-700">← All Registered Users</a>
+
+  <!-- User Header -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-6 mt-3 shadow-xs">
+    <div class="flex items-start justify-between flex-wrap gap-4">
+      <div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <h1 class="text-2xl font-extrabold text-navy-900">{{ u.name }}</h1>
+          <span class="text-xs px-2.5 py-0.5 rounded-full font-bold bg-slate-100 text-navy-800 uppercase">{{ u.role }}</span>
+        </div>
+        <div class="text-sm text-slate-600 mt-1 flex flex-wrap gap-x-4 gap-y-1">
+          {% if u.phone %}<span>📞 {{ u.phone }}</span>{% endif %}
+          {% if u.email %}<span>✉️ {{ u.email }}</span>{% endif %}
+          {% if u.company_name %}<span>🏢 {{ u.company_name }}</span>{% endif %}
+          {% if u.gst_number %}<span class="font-mono text-xs">GSTIN: {{ u.gst_number }}</span>{% endif %}
+        </div>
+        {% if u.address or u.area or u.city %}
+        <p class="text-xs text-slate-500 mt-1">{{ u.address or '' }}{% if u.area %}, {{ u.area }}{% endif %}{% if u.city %}, {{ u.city }}{% endif %}</p>
+        {% endif %}
+      </div>
+      <div class="text-right text-xs text-slate-400">
+        Joined {{ u.created_at|datefmt if u.created_at else '—' }}
+      </div>
+    </div>
+
+    <!-- Summary Counts -->
+    <div class="grid grid-cols-2 sm:grid-cols-6 gap-3 mt-5 text-center">
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ enquiries|length }}</div><div class="text-xs text-slate-500">Enquiries</div></div>
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ contracts|length }}</div><div class="text-xs text-slate-500">AMCs / Leads</div></div>
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ quotations|length }}</div><div class="text-xs text-slate-500">Quotations</div></div>
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ tickets|length }}</div><div class="text-xs text-slate-500">Complaints</div></div>
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ service_requests|length }}</div><div class="text-xs text-slate-500">Emergency / NOC</div></div>
+      <div class="bg-slate-50 rounded-xl p-3"><div class="text-xl font-extrabold text-navy-900">{{ refill_orders|length }}</div><div class="text-xs text-slate-500">Refill Orders</div></div>
+    </div>
+  </div>
+
+  <div class="grid lg:grid-cols-2 gap-6 mt-6">
+    <!-- Enquiries -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-base font-bold text-navy-900 mb-3">Enquiries ({{ enquiries|length }})</h2>
+      {% if enquiries %}
+      <div class="space-y-2">
+        {% for e in enquiries %}
+        <a href="{{ url_for('admin.enquiry_detail', enq_id=e.id) }}" class="block p-3 rounded-xl border border-slate-100 hover:border-primary hover:bg-slate-50 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-bold text-navy-800">{{ e.ref_code }}</span>
+            {{ status_badge(e.status) }}
+          </div>
+          <div class="text-sm font-semibold text-navy-900 mt-0.5">{{ e.subject or e.service_requirement or 'Enquiry' }}</div>
+          <div class="text-xs text-slate-500 mt-0.5">{{ e.created_at|datefmt }}{% if e.area %} · {{ e.area }}{% endif %}</div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-xs text-slate-500">No enquiries submitted.</p>{% endif %}
+    </div>
+
+    <!-- AMC Contracts & Requests -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-base font-bold text-navy-900 mb-3">AMC Contracts &amp; Requests ({{ contracts|length }})</h2>
+      {% if contracts %}
+      <div class="space-y-2">
+        {% for c in contracts %}
+        <a href="{{ url_for('admin.contract', contract_id=c.id) }}" class="block p-3 rounded-xl border border-slate-100 hover:border-primary hover:bg-slate-50 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-bold text-navy-800">{{ c.reference }}</span>
+            {{ status_badge(c.status) }}
+          </div>
+          <div class="text-sm font-semibold text-navy-900 mt-0.5">{{ c.site_name or (c.plan.name if c.plan else 'Custom AMC') }}</div>
+          <div class="text-xs text-slate-500 mt-0.5">{{ c.price|rupees }} · {{ c.completed_visits }}/{{ c.total_visits }} visits</div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-xs text-slate-500">No AMC contracts or requests.</p>{% endif %}
+    </div>
+
+    <!-- Complaints & Project Complaints -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-base font-bold text-navy-900 mb-3">Complaints ({{ tickets|length }})</h2>
+      {% if tickets %}
+      <div class="space-y-2">
+        {% for t in tickets %}
+        <a href="{{ url_for('admin.ticket_detail', ticket_id=t.id) }}" class="block p-3 rounded-xl border border-slate-100 hover:border-primary hover:bg-slate-50 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-bold text-navy-800">{{ t.reference }}</span>
+            <span class="text-xs px-2 py-0.5 rounded-full {{ t.status_color }}">{{ t.status_label }}</span>
+          </div>
+          <div class="text-sm font-semibold text-navy-900 mt-0.5">{{ t.title }}</div>
+          <div class="text-xs text-slate-500 mt-0.5">
+            {{ t.created_at|datefmt }}
+            {% if t.complaint_scope %} · {{ t.scope_label }}{% endif %}
+            {% if t.complaint_against %} · Against: {{ t.against_label }}{% endif %}
+            {% if t.complaint_reason %} · {{ t.complaint_reason }}{% endif %}
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-xs text-slate-500">No complaints raised.</p>{% endif %}
+    </div>
+
+    <!-- Quotations -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-base font-bold text-navy-900 mb-3">Quotations ({{ quotations|length }})</h2>
+      {% if quotations %}
+      <div class="space-y-2">
+        {% for q in quotations %}
+        <a href="{{ url_for('sq.detail_quotation', sq_id=q.id) }}" class="block p-3 rounded-xl border border-slate-100 hover:border-primary hover:bg-slate-50 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-bold text-navy-800">{{ q.reference }}</span>
+            {{ status_badge(q.status) }}
+          </div>
+          <div class="text-sm font-semibold text-navy-900 mt-0.5">{{ q.project_name or q.service_type|upper }} — {{ q.grand_total|rupees }}</div>
+          <div class="text-xs text-slate-500 mt-0.5">{{ q.created_at|datefmt }} · Payment: {{ q.payment_status|title }}</div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-xs text-slate-500">No quotations.</p>{% endif %}
+    </div>
+
+    <!-- Emergency & NOC Requests -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5">
+      <h2 class="text-base font-bold text-navy-900 mb-3">Emergency &amp; NOC Requests ({{ service_requests|length }})</h2>
+      {% if service_requests %}
+      <div class="space-y-2">
+        {% for sr in service_requests %}
+        <a href="{{ url_for('admin.service_request', req_id=sr.id) }}" class="block p-3 rounded-xl border border-slate-100 hover:border-primary hover:bg-slate-50 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-xs font-bold text-navy-800">{{ sr.reference }} ({{ sr.request_type|upper }})</span>
+            {{ status_badge(sr.status) }}
+          </div>
+          <div class="text-xs text-slate-600 mt-0.5">{{ sr.description or sr.area or '—' }}</div>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}<p class="text-xs text-slate-500">No emergency or NOC requests.</p>{% endif %}
+    </div>
+
+    <!-- Refill Orders & Saved Properties -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+      <div>
+        <h2 class="text-base font-bold text-navy-900 mb-2">Refill Orders ({{ refill_orders|length }})</h2>
+        {% if refill_orders %}
+        <div class="space-y-2">
+          {% for ro in refill_orders %}
+          <div class="p-3 rounded-xl border border-slate-100 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="font-mono font-bold text-navy-800">{{ ro.reference }}</span>
+              {{ status_badge(ro.status) }}
+            </div>
+            <div class="text-slate-500 mt-0.5">{{ ro.created_at|datefmt }} · {{ ro.area or ro.address or '—' }}</div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}<p class="text-xs text-slate-500">No refill orders.</p>{% endif %}
+      </div>
+
+      <div class="pt-3 border-t border-slate-100">
+        <h2 class="text-base font-bold text-navy-900 mb-2">Saved Properties ({{ saved_properties|length }})</h2>
+        {% if saved_properties %}
+        <div class="space-y-1.5">
+          {% for p in saved_properties %}
+          <div class="p-2.5 rounded-lg bg-slate-50 text-xs">
+            <strong class="text-navy-900">{{ p.site_name }}</strong> <span class="text-slate-400">({{ p.property_type }})</span>
+            <div class="text-slate-600">{{ p.site_address }}{% if p.area %}, {{ p.area }}{% endif %}</div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}<p class="text-xs text-slate-500">No saved properties.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

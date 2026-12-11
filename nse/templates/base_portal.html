@@ -234,19 +234,19 @@ function dismissNotifModal() {
 
 {% include "_chat_widget.html" %}
 
-<!-- Post-Visit Rating & Review Popup Modal -->
+<!-- Completed Enquiry Rating & Review Popup Modal -->
 {% if pending_visit_review %}
 <div id="nseReviewModal" class="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-navy-950/50 backdrop-blur-sm" style="display:none;">
   <div class="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-amber-200 overflow-hidden">
     <div class="bg-gradient-to-r from-amber-500 to-amber-600 px-5 py-4 text-white flex items-center justify-between">
       <div>
-        <h3 class="text-sm font-extrabold tracking-tight">Rate Your Recent Visit ★</h3>
+        <h3 class="text-sm font-extrabold tracking-tight">Rate Your Completed Enquiry ★</h3>
         <p class="text-[11px] text-amber-100">{{ pending_visit_review.reference }} — {{ pending_visit_review.title }}</p>
       </div>
       <button type="button" onclick="dismissReviewModal()" class="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition" aria-label="Close">✕</button>
     </div>
     <form method="post" action="{{ pending_visit_review.post_url }}" class="p-5 space-y-3.5 m-0">
-      <p class="text-xs text-slate-600">How was our technician's visit? Your rating &amp; review go directly to our Admin team.</p>
+      <p class="text-xs text-slate-600">Your enquiry is complete! How was your overall experience with our team? Your rating &amp; review go directly to our Admin team.</p>
       {% if pending_visit_review.kind == 'visit' %}
       <input type="hidden" name="rating_behaviour" id="pop_r_beh" value="5">
       <input type="hidden" name="rating_quality" id="pop_r_qua" value="5">

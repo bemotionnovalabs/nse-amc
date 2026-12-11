@@ -196,6 +196,12 @@ visit_technicians = db.Table(
     db.Column("technician_id", db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
 )
 
+enquiry_visit_technicians = db.Table(
+    "enquiry_visit_technicians",
+    db.Column("enquiry_visit_id", db.Integer, db.ForeignKey("enquiry_visits.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("technician_id", db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
+
 
 class Contract(db.Model):
     __tablename__ = "contracts"
@@ -2082,7 +2088,13 @@ class SupportTicket(db.Model):
     id               = db.Column(db.Integer, primary_key=True)
     customer_id      = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     contract_id      = db.Column(db.Integer, db.ForeignKey("contracts.id"), nullable=True)
+    enquiry_id       = db.Column(db.Integer, db.ForeignKey("enquiries.id"), nullable=True)
     visit_id         = db.Column(db.Integer, db.ForeignKey("visits.id"), nullable=True)
+
+    # Project-level complaint categorization
+    complaint_scope   = db.Column(db.String(30), nullable=True)   # visit / whole_project
+    complaint_against = db.Column(db.String(40), nullable=True)   # technician / admin / both / service_quality / other
+    complaint_reason  = db.Column(db.String(120), nullable=True)  # e.g. Delayed Visit, Technician Behaviour, etc.
 
     title            = db.Column(db.String(200), nullable=False)
     description      = db.Column(db.Text, nullable=False)
@@ -2123,8 +2135,59 @@ class SupportTicket(db.Model):
     resolved_by  = db.relationship("User", foreign_keys=[resolved_by_id])
     contract     = db.relationship("Contract", foreign_keys=[contract_id],
                                    backref="support_tickets")
+    enquiry      = db.relationship("Enquiry", foreign_keys=[enquiry_id],
+                                   backref="support_tickets")
     visit        = db.relationship("Visit", foreign_keys=[visit_id],
                                    backref="support_tickets")
+
+    _project_columns_ensured = False
+
+    @classmethod
+    def ensure_project_columns(cls):
+        """Idempotently add project-complaint columns once per process."""
+        if cls._project_columns_ensured:
+            return
+        from sqlalchemy import inspect, text
+        cols = [
+            ("enquiry_id", "INTEGER"),
+            ("complaint_scope", "VARCHAR(30)"),
+            ("complaint_against", "VARCHAR(40)"),
+            ("complaint_reason", "VARCHAR(120)"),
+        ]
+        try:
+            existing = {c["name"] for c in inspect(db.engine).get_columns("support_tickets")}
+            missing = [(n, t) for n, t in cols if n not in existing]
+            if missing:
+                with db.engine.begin() as conn:
+                    for col_name, col_type in missing:
+                        try:
+                            conn.execute(text(f"ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+                        except Exception:
+                            try:
+                                conn.execute(text(f"ALTER TABLE support_tickets ADD COLUMN {col_name} {col_type}"))
+                            except Exception:
+                                pass
+            cls._project_columns_ensured = True
+        except Exception:
+            pass
+
+    @property
+    def scope_label(self):
+        if self.complaint_scope == "visit":
+            return f"Specific Visit ({self.visit.label})" if self.visit else "Specific Visit"
+        if self.complaint_scope == "whole_project":
+            return "Whole Project"
+        return "General"
+
+    @property
+    def against_label(self):
+        return {
+            "technician": "Technician",
+            "admin": "Admin / Management",
+            "both": "Technician & Admin",
+            "service_quality": "Equipment / Service Quality",
+            "other": "Other",
+        }.get(self.complaint_against or "", (self.complaint_against or "").replace("_", " ").title() or "—")
     attachments  = db.relationship("TicketAttachment", backref="ticket", lazy=True,
                                     cascade="all, delete-orphan")
 
@@ -2373,8 +2436,115 @@ class EnquiryVisit(db.Model):
     completed_at   = db.Column(db.DateTime, nullable=True)
     created_at     = db.Column(db.DateTime, default=datetime.utcnow)
 
-    inquiry    = db.relationship("Enquiry", backref=db.backref("repair_visits", order_by="EnquiryVisit.visit_number.asc()"), foreign_keys=[inquiry_id])
-    technician = db.relationship("User", foreign_keys=[technician_id])
+    # Post-visit technician decision & admin approval (not notified to customer until admin approves)
+    pending_action          = db.Column(db.String(30), nullable=True)   # keep_planned / reschedule_next / work_complete / add_visit
+    pending_reason          = db.Column(db.Text, nullable=True)
+    pending_date            = db.Column(db.Date, nullable=True)
+    pending_time            = db.Column(db.String(60), nullable=True)
+    pending_target_visit_id = db.Column(db.Integer, nullable=True)
+    pending_requested_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    pending_status          = db.Column(db.String(20), nullable=True)   # pending / approved / rejected / done
+
+    inquiry     = db.relationship("Enquiry", backref=db.backref("repair_visits", order_by="EnquiryVisit.visit_number.asc()"), foreign_keys=[inquiry_id])
+    technician  = db.relationship("User", foreign_keys=[technician_id])
+    technicians = db.relationship("User", secondary="enquiry_visit_technicians", lazy="select")
+    pending_requested_by = db.relationship("User", foreign_keys=[pending_requested_by_id])
+
+    _followup_cols_ensured = False
+
+    @classmethod
+    def ensure_followup_columns(cls):
+        if cls._followup_cols_ensured:
+            return
+        from sqlalchemy import inspect, text
+        cols = [
+            ("pending_action", "VARCHAR(30)"),
+            ("pending_reason", "TEXT"),
+            ("pending_date", "DATE"),
+            ("pending_time", "VARCHAR(60)"),
+            ("pending_target_visit_id", "INTEGER"),
+            ("pending_requested_by_id", "INTEGER"),
+            ("pending_status", "VARCHAR(20)"),
+        ]
+        try:
+            existing = {c["name"] for c in inspect(db.engine).get_columns("enquiry_visits")}
+            missing = [(n, t) for n, t in cols if n not in existing]
+            if missing:
+                with db.engine.begin() as conn:
+                    for col_name, col_type in missing:
+                        try:
+                            conn.execute(text(f"ALTER TABLE enquiry_visits ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+                        except Exception:
+                            try:
+                                conn.execute(text(f"ALTER TABLE enquiry_visits ADD COLUMN {col_name} {col_type}"))
+                            except Exception:
+                                pass
+            cls._followup_cols_ensured = True
+        except Exception:
+            pass
+
+    @property
+    def assigned_technicians(self):
+        seen = set()
+        result = []
+        if self.technician and self.technician.id not in seen:
+            seen.add(self.technician.id)
+            result.append(self.technician)
+        for t in (self.technicians or []):
+            if t and t.id not in seen:
+                seen.add(t.id)
+                result.append(t)
+        return result
+
+    @property
+    def assigned_technician_ids(self):
+        return [t.id for t in self.assigned_technicians]
+
+    @property
+    def assigned_technicians_label(self):
+        return ", ".join(t.name for t in self.assigned_technicians)
+
+    def set_technicians(self, tech_ids):
+        clean_ids = []
+        for tid in (tech_ids or []):
+            try:
+                val = int(tid)
+                if val and val not in clean_ids:
+                    clean_ids.append(val)
+            except (ValueError, TypeError):
+                pass
+        self.technician_id = clean_ids[0] if clean_ids else None
+        if clean_ids:
+            users = User.query.filter(User.id.in_(clean_ids)).all()
+            by_id = {u.id: u for u in users}
+            self.technicians = [by_id[i] for i in clean_ids if i in by_id]
+        else:
+            self.technicians = []
+
+
+class ServiceVisitChecklistItem(db.Model):
+    """Custom site-specific checklist created & filled by admin or technician for a service visit."""
+    __tablename__ = "service_visit_checklist_items"
+
+    id               = db.Column(db.Integer, primary_key=True)
+    enquiry_visit_id = db.Column(db.Integer, db.ForeignKey("enquiry_visits.id", ondelete="CASCADE"), nullable=False, index=True)
+    item             = db.Column(db.String(200), nullable=False)
+    status           = db.Column(db.String(20), default="pending")  # pending / done / issue / na
+    note             = db.Column(db.String(300))
+    created_by_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    sort_order       = db.Column(db.Integer, default=0)
+
+    enquiry_visit = db.relationship(
+        "EnquiryVisit",
+        backref=db.backref(
+            "custom_checklist",
+            lazy=True,
+            cascade="all, delete-orphan",
+            order_by="ServiceVisitChecklistItem.sort_order, ServiceVisitChecklistItem.id",
+        ),
+        foreign_keys=[enquiry_visit_id],
+    )
+    created_by = db.relationship("User", foreign_keys=[created_by_id])
 
 
 class SavedProperty(db.Model):

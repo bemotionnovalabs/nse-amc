@@ -99,13 +99,11 @@
           {% endif %}
         </div>
 
-        <button type="button"
-                onclick="toggleEnquiryDetails({{ e.id }}, this)"
-                aria-expanded="false"
-                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-navy-900 border border-slate-200 transition cursor-pointer shrink-0">
+        <a href="{{ url_for('portal.enquiry_detail', enq_id=e.id) }}"
+           class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-navy-900 border border-slate-200 transition shrink-0">
           <span>See Details</span>
-          <svg class="w-3.5 h-3.5 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+        </a>
       </div>
 
       <!-- Expandable Details (Hidden by default until See Details is clicked) -->
@@ -216,7 +214,7 @@
 
           {% if e.repair_visits %}
           <div class="bg-blue-50/70 p-4 rounded-xl border border-blue-200 space-y-2">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-blue-900 block">Repair / Work Visits ({{ e.repair_visits|length }})</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-blue-900 block">Service / Work Visits ({{ e.repair_visits|length }})</span>
             {% for rv in e.repair_visits %}
             <div class="text-xs bg-white/90 rounded-lg p-2.5 border border-blue-100">
               <div class="flex items-center justify-between gap-2">

@@ -918,3 +918,103 @@ def public_health_report(report_id):
     as_att = request.args.get("download") == "1"
     return send_file(_io.BytesIO(pdf), mimetype="application/pdf",
                      as_attachment=as_att, download_name=f"{r.reference}.pdf")
+
+
+@public_bp.route("/geo/reverse")
+def geo_reverse():
+    """Reliable server-side reverse geocoding (Nominatim with User-Agent + BigDataCloud fallback)."""
+    import json
+    import urllib.request
+    import urllib.parse
+    from flask import jsonify
+
+    lat = (request.args.get("lat") or "").strip()
+    lng = (request.args.get("lng") or "").strip()
+    if not lat or not lng:
+        return jsonify({"ok": False, "error": "Missing coordinates"}), 400
+
+    # 1. Try OpenStreetMap Nominatim (requires User-Agent, which browsers cannot set)
+    try:
+        url = (
+            "https://nominatim.openstreetmap.org/reverse?"
+            + urllib.parse.urlencode({"format": "jsonv2", "lat": lat, "lon": lng, "addressdetails": 1})
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "NorthernStarEngineeringAMC/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data and data.get("display_name"):
+            addr = data.get("address") or {}
+            area = (
+                addr.get("suburb")
+                or addr.get("neighbourhood")
+                or addr.get("city_district")
+                or addr.get("town")
+                or addr.get("village")
+                or addr.get("city")
+                or ""
+            )
+            city = addr.get("city") or addr.get("town") or addr.get("state_district") or ""
+            return jsonify({"ok": True, "address": data["display_name"], "area": area, "city": city})
+    except Exception:
+        pass
+
+    # 2. Fallback to BigDataCloud reverse-geocode-client
+    try:
+        url = (
+            "https://api.bigdatacloud.net/data/reverse-geocode-client?"
+            + urllib.parse.urlencode({"latitude": lat, "longitude": lng, "localityLanguage": "en"})
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "NorthernStarEngineeringAMC/1.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        parts = [
+            d.get("locality"),
+            d.get("city"),
+            d.get("principalSubdivision"),
+            d.get("postcode"),
+            d.get("countryName"),
+        ]
+        clean = []
+        for p in parts:
+            if p and p not in clean:
+                clean.append(p)
+        if clean:
+            return jsonify({
+                "ok": True,
+                "address": ", ".join(clean),
+                "area": d.get("locality") or d.get("city") or "",
+                "city": d.get("city") or "",
+            })
+    except Exception:
+        pass
+
+    return jsonify({"ok": False, "address": "", "area": "", "city": ""})
+
+
+@public_bp.route("/geo/ip")
+def geo_ip():
+    """Approximate IP-based geolocation fallback when browser GPS is unavailable/blocked."""
+    import json
+    import urllib.request
+    from flask import jsonify
+
+    fwd = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    ip_arg = fwd if fwd and not fwd.startswith(("127.", "10.", "192.168.", "::1")) else ""
+
+    for url in (
+        f"https://ipwho.is/{ip_arg}" if ip_arg else "https://ipwho.is/",
+        f"https://ipapi.co/{ip_arg}/json/" if ip_arg else "https://ipapi.co/json/",
+    ):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "NorthernStarEngineeringAMC/1.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                d = json.loads(resp.read().decode("utf-8"))
+            lat = d.get("latitude")
+            lng = d.get("longitude")
+            if lat is not None and lng is not None:
+                label = ", ".join(p for p in [d.get("city"), d.get("region"), d.get("country") or d.get("country_name")] if p)
+                return jsonify({"ok": True, "lat": f"{float(lat):.6f}", "lng": f"{float(lng):.6f}", "label": label})
+        except Exception:
+            continue
+
+    return jsonify({"ok": False}), 200

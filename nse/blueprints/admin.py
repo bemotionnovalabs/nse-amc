@@ -15,7 +15,8 @@ from ..models import (User, AMCPlan, Contract, Visit, VisitPhoto, Equipment,
                       HealthCheckReport, SystemCheckList, SupportTicket,
                       VisitDefect, Broadcast, Installment,
                       ReworkItem, InquiryChecklistItem, InquiryPhoto, InquiryHistory, EnquiryVisit,
-                      contract_technicians, visit_technicians)
+                      contract_technicians, visit_technicians, enquiry_visit_technicians, SavedProperty,
+                      ServiceVisitChecklistItem)
 from ..utils import (staff_required, admin_required, manager_required, save_upload, notify,
                      notify_staff, notify_team_leaders, notify_managers, whatsapp_url, public_url)
 from ..email_service import send_feedback_request, send_health_report_email
@@ -23,10 +24,38 @@ from ..email_service import send_feedback_request, send_health_report_email
 admin_bp = Blueprint("admin", __name__, url_prefix="/ops")
 
 
+MEDIA_EXTS = {"png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm", "m4v", "avi"}
+
+
+def _save_media_uploads(subdir):
+    """Save per-file image/video uploads paired with individual notes, plus legacy 'photos'."""
+    saved = []
+    files = request.files.getlist("media_files")
+    notes = request.form.getlist("media_notes")
+    for idx, fobj in enumerate(files):
+        if not fobj or not fobj.filename:
+            continue
+        p = save_upload(fobj, subdir, MEDIA_EXTS)
+        if p:
+            note = (notes[idx] if idx < len(notes) else "").strip() or None
+            saved.append((p, note))
+    legacy_cap = (request.form.get("photo_caption") or "").strip() or None
+    for fobj in request.files.getlist("photos"):
+        if not fobj or not fobj.filename:
+            continue
+        p = save_upload(fobj, subdir, MEDIA_EXTS)
+        if p:
+            saved.append((p, legacy_cap))
+    return saved
+
+
 def _ensure_tech_tables():
-    """Ensure multi-technician association tables exist without manual DB migration."""
+    """Ensure multi-technician and service-checklist tables exist without manual DB migration."""
     contract_technicians.create(db.engine, checkfirst=True)
     visit_technicians.create(db.engine, checkfirst=True)
+    enquiry_visit_technicians.create(db.engine, checkfirst=True)
+    ServiceVisitChecklistItem.__table__.create(db.engine, checkfirst=True)
+    EnquiryVisit.ensure_followup_columns()
 
 
 def _assign_contract_technicians(c, tech_ids, apply_to_visits=True):
@@ -191,6 +220,92 @@ def client_portfolio(user_id):
 
 
 # --------------------------------------------------------------------------- #
+# Registered Users directory & full activity detail
+# --------------------------------------------------------------------------- #
+@admin_bp.route("/users")
+@login_required
+@manager_required
+def users_list():
+    """List all registered users with role filter & search."""
+    role_filter = (request.args.get("role") or "").strip().lower()
+    q_str = (request.args.get("q") or "").strip()
+
+    query = User.query
+    if role_filter:
+        query = query.filter(User.role == role_filter)
+    if q_str:
+        like = f"%{q_str}%"
+        query = query.filter(or_(
+            User.name.ilike(like),
+            User.phone.ilike(like),
+            User.email.ilike(like),
+            User.company_name.ilike(like),
+            User.area.ilike(like),
+        ))
+
+    users = query.order_by(User.created_at.desc()).all()
+    all_users = User.query.all()
+    role_counts = {
+        "all": len(all_users),
+        "customer": sum(1 for u in all_users if u.role == "customer"),
+        "technician": sum(1 for u in all_users if u.role == "technician"),
+        "manager": sum(1 for u in all_users if u.role in ("manager", "team_leader")),
+        "admin": sum(1 for u in all_users if u.role in ("admin", "owner")),
+    }
+    return render_template("admin/users.html",
+                           users=users,
+                           role_filter=role_filter,
+                           q_str=q_str,
+                           role_counts=role_counts)
+
+
+@admin_bp.route("/users/<int:user_id>")
+@login_required
+@manager_required
+def user_detail(user_id):
+    """Full activity view for a registered user: contracts, enquiries, quotations, complaints, requests, refills, properties."""
+    SupportTicket.ensure_project_columns()
+    SavedProperty.__table__.create(db.engine, checkfirst=True)
+    u = db.session.get(User, user_id) or abort(404)
+
+    phone_digits = "".join(filter(str.isdigit, u.phone or ""))
+    phone_last10 = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
+
+    def _phone_or_uid(col_uid, col_phone):
+        conds = [col_uid == u.id]
+        if u.phone:
+            conds.append(col_phone == u.phone)
+            if phone_last10:
+                conds.append(col_phone.ilike(f"%{phone_last10}%"))
+        return or_(*conds)
+
+    contracts = Contract.query.filter(_phone_or_uid(Contract.customer_id, Contract.applicant_phone))\
+        .order_by(Contract.created_at.desc()).all()
+    enquiries = Enquiry.query.filter(_phone_or_uid(Enquiry.customer_id, Enquiry.phone))\
+        .order_by(Enquiry.created_at.desc()).all()
+    quotations = ServiceQuotation.query.filter(_phone_or_uid(ServiceQuotation.customer_id, ServiceQuotation.customer_phone))\
+        .order_by(ServiceQuotation.created_at.desc()).all()
+    tickets = SupportTicket.query.filter_by(customer_id=u.id)\
+        .order_by(SupportTicket.created_at.desc()).all()
+    service_requests = ServiceRequest.query.filter(_phone_or_uid(ServiceRequest.customer_id, ServiceRequest.phone))\
+        .order_by(ServiceRequest.created_at.desc()).all()
+    refill_orders = RefillOrder.query.filter(_phone_or_uid(RefillOrder.customer_id, RefillOrder.phone))\
+        .order_by(RefillOrder.created_at.desc()).all()
+    saved_properties = SavedProperty.query.filter_by(customer_id=u.id)\
+        .order_by(SavedProperty.created_at.desc()).all()
+
+    return render_template("admin/user_detail.html",
+                           u=u,
+                           contracts=contracts,
+                           enquiries=enquiries,
+                           quotations=quotations,
+                           tickets=tickets,
+                           service_requests=service_requests,
+                           refill_orders=refill_orders,
+                           saved_properties=saved_properties)
+
+
+# --------------------------------------------------------------------------- #
 # Staff notifications (bell / popup feed)
 # --------------------------------------------------------------------------- #
 @admin_bp.route("/notifications")
@@ -239,6 +354,56 @@ def contracts():
     items = q.order_by(Contract.created_at.desc()).all()
     items = [c for c in items if c.show_in_contracts]
     return render_template("admin/contracts.html", contracts=items, status=status)
+
+
+@admin_bp.route("/inspection-requests")
+@login_required
+@staff_required
+def inspection_requests():
+    """Dedicated Ops view for Site Inspection Requests (new & scheduled inspections)."""
+    items = (
+        Contract.query.options(
+            joinedload(Contract.customer),
+            joinedload(Contract.inspection_technician),
+        )
+        .filter(
+            Contract.lead_stage.isnot(None),
+            or_(
+                Contract.application_notes.ilike("%category:inspection%"),
+                Contract.lead_stage.in_(["new", "inspection_scheduled", "inspection_done"]),
+                Contract.inspection_scheduled_date.isnot(None),
+            ),
+        )
+        .order_by(Contract.created_at.desc())
+        .all()
+    )
+    return render_template("admin/inspection_requests.html", items=items)
+
+
+@admin_bp.route("/amc-requests")
+@login_required
+@staff_required
+def amc_requests():
+    """Dedicated Ops view for customer AMC Requests (pending AMC applications & quotes)."""
+    items = (
+        Contract.query.options(
+            joinedload(Contract.customer),
+            joinedload(Contract.plan),
+            selectinload(Contract.service_quotations),
+        )
+        .filter(
+            Contract.status == "pending",
+            or_(
+                Contract.application_notes.ilike("%category:amc%"),
+                Contract.plan_id.isnot(None),
+                Contract.lead_stage.is_(None),
+                Contract.lead_stage.in_(["agreement_pending", "pending_agreement", "quote_sent"]),
+            ),
+        )
+        .order_by(Contract.created_at.desc())
+        .all()
+    )
+    return render_template("admin/amc_requests.html", items=items)
 
 
 # =========================================================================== #
@@ -1117,12 +1282,9 @@ def visit(visit_id):
         path = save_upload(report, f"reports/contract{v.contract_id}", {"pdf", "png", "jpg", "jpeg"})
         if path:
             v.service_report_path = path
-        # Photo uploads (multiple)
-        for photo in request.files.getlist("photos"):
-            p = save_upload(photo, f"visits/visit{v.id}", {"png", "jpg", "jpeg", "gif", "webp"})
-            if p:
-                db.session.add(VisitPhoto(visit_id=v.id, file_path=p,
-                                          caption=f.get("photo_caption")))
+        # Photo & video uploads (multiple, each with its own note)
+        for p, note in _save_media_uploads(f"visits/visit{v.id}"):
+            db.session.add(VisitPhoto(visit_id=v.id, file_path=p, caption=note))
         # ── Wave 2: save checklist items ──────────────────────────────────
         items_raw = f.get("checklist_items_json", "")
         if items_raw:
@@ -1393,6 +1555,12 @@ def reschedule_visit(visit_id):
         if _apply_reschedule(v, new_date):
             changed = True
             flash(f"{v.label} rescheduled to {new_date:%d %b %Y}. Client notified.", "success")
+    if "scheduled_time" in request.form:
+        new_time = (request.form.get("scheduled_time") or "").strip() or None
+        if new_time != v.scheduled_time:
+            v.scheduled_time = new_time
+            changed = True
+            flash(f"Timing updated for {v.label}.", "success")
     if "technician_note" in request.form:
         new_note = (request.form.get("technician_note") or "").strip() or None
         if new_note != v.technician_note:
@@ -1578,6 +1746,16 @@ def health_report(report_id=None):
             r.scan_path = path
             if r.contract and (r.contract.project_type in ("existing", "handover") or getattr(r.contract, "is_handover", False)):
                 r.contract.handover_doc_path = path
+        db.session.flush()
+        for p, note in _save_media_uploads(f"health_reports/report{r.id}"):
+            ext = p.rsplit(".", 1)[-1].lower() if "." in p else ""
+            atype = "video" if ext in ("mp4", "mov", "webm", "m4v", "avi") else "photo"
+            if r.visit_id:
+                db.session.add(VisitPhoto(visit_id=r.visit_id, file_path=p, caption=note))
+            if r.contract_id:
+                db.session.add(FormAttachment(ref_type="contract", ref_id=r.contract_id, file_path=p, attachment_type=atype))
+            else:
+                db.session.add(FormAttachment(ref_type="health_report", ref_id=r.id, file_path=p, attachment_type=atype))
         db.session.commit()
 
         # ── Lead branch: only when this report belongs to an open lead ──────
@@ -2074,6 +2252,12 @@ def enquiry_new():
         tech_id = f.get("assigned_to_id", type=int)
         visit_date_str = f.get("visit_scheduled_date")
         time_slot = f.get("visit_time_slot", "").strip()
+        exact_time = (f.get("exact_visit_time") or "").strip()
+        if exact_time:
+            try:
+                time_slot = datetime.strptime(exact_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
+            except Exception:
+                time_slot = exact_time
         leader_notes = f.get("team_leader_notes", "").strip()
 
         cu_id = None
@@ -2167,9 +2351,11 @@ def enquiry_new():
 @staff_required
 def enquiry_detail(enq_id):
     """Complete Enquiry detail page with workflow track, assignment, checklist review, and history."""
+    _ensure_tech_tables()
     e = db.session.get(Enquiry, enq_id) or abort(404)
     if current_user.is_technician and not (current_user.is_manager or current_user.is_admin):
-        if e.assigned_to_id != current_user.id:
+        is_repair_tech = any(current_user.id in rv.assigned_technician_ids for rv in (e.repair_visits or []))
+        if e.assigned_to_id != current_user.id and not is_repair_tech:
             flash("You can only view inspections assigned to you.", "warning")
             return redirect(url_for("admin.day_plan"))
     technicians = User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()
@@ -2228,6 +2414,12 @@ def enquiry_assign(enq_id):
 
     visit_date_str = f.get("visit_scheduled_date")
     time_slot = f.get("visit_time_slot", "").strip()
+    exact_time = (f.get("exact_visit_time") or "").strip()
+    if exact_time:
+        try:
+            time_slot = datetime.strptime(exact_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        except Exception:
+            time_slot = exact_time
     leader_notes = f.get("team_leader_notes", "").strip()
 
     old_date = e.visit_scheduled_date
@@ -2401,6 +2593,9 @@ def enquiry_checklist(enq_id):
         scan_path = save_upload(scan, "health_reports", {"pdf", "png", "jpg", "jpeg"})
         if scan_path:
             r.scan_path = scan_path
+
+        for p, note in _save_media_uploads(f"enquiries/enq{e.id}"):
+            db.session.add(InquiryPhoto(inquiry_id=e.id, file_path=p, caption=note))
 
         # Clear existing checklist items and mirror FSHCR results into InquiryChecklistItem
         InquiryChecklistItem.query.filter_by(inquiry_id=e.id).delete()
@@ -2650,6 +2845,16 @@ def enquiry_suggest_amc(enq_id):
     )
     details = f"Recommended Plan: {plan_label}. {note}"
 
+    if request.form.get("mark_complete") == "1" and e.status != "closed":
+        e.status = "closed"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="Enquiry Closed",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"Enquiry marked complete & closed by {current_user.name} with AMC recommendation.",
+        ))
+
     db.session.add(InquiryHistory(
         inquiry_id=e.id,
         action="AMC Suggested to Customer",
@@ -2712,15 +2917,24 @@ def enquiry_add_note(enq_id):
 @manager_required
 def enquiry_add_repair_visit(enq_id):
     """Assign / schedule a repair or follow-up execution visit for an enquiry after quotation acceptance."""
+    _ensure_tech_tables()
     e = db.session.get(Enquiry, enq_id) or abort(404)
-    tech_id = request.form.get("technician_id", type=int)
+    tech_ids = request.form.getlist("technician_ids", type=int)
+    if not tech_ids and request.form.get("technician_id", type=int):
+        tech_ids = [request.form.get("technician_id", type=int)]
     sched_raw = (request.form.get("scheduled_date") or "").strip()
     time_slot = (request.form.get("time_slot") or "").strip() or "10:00 AM – 01:00 PM"
+    exact_time = (request.form.get("exact_time") or "").strip()
+    if exact_time:
+        try:
+            time_slot = datetime.strptime(exact_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        except Exception:
+            time_slot = exact_time
     notes = (request.form.get("notes") or "").strip()
 
-    tech = db.session.get(User, tech_id) if tech_id else None
-    if not tech:
-        flash("Please select a technician.", "warning")
+    techs = User.query.filter(User.id.in_(tech_ids)).all() if tech_ids else []
+    if not techs:
+        flash("Please select at least one technician.", "warning")
         return redirect(request.referrer or url_for("admin.enquiry_detail", enq_id=e.id))
 
     try:
@@ -2735,16 +2949,17 @@ def enquiry_add_repair_visit(enq_id):
     ev = EnquiryVisit(
         inquiry_id=e.id,
         visit_number=next_num,
-        technician_id=tech.id,
         scheduled_date=sched_date,
         time_slot=time_slot,
         status="scheduled",
         notes=notes or "Repair / execution visit scheduled.",
     )
+    ev.set_technicians(tech_ids)
     db.session.add(ev)
+    tech_names = ", ".join(t.name for t in ev.assigned_technicians)
 
-    # Keep enquiry assigned to this technician so it shows in their Enquiries & Day Plan
-    e.assigned_to_id = tech.id
+    # Keep enquiry assigned to primary technician so it shows in Enquiries & Day Plan
+    e.assigned_to_id = ev.technician_id
     e.visit_scheduled_date = sched_date
     e.visit_time_slot = time_slot
     if e.status in ("quotation_generated", "new", "checklist_submitted"):
@@ -2755,19 +2970,20 @@ def enquiry_add_repair_visit(enq_id):
         action=f"Repair Visit #{next_num} Assigned",
         actor_id=current_user.id,
         actor_name=current_user.name,
-        details=f"Visit #{next_num} assigned to {tech.name} for {sched_date.strftime('%d %b %Y')} ({time_slot}). {notes}".strip()
+        details=f"Visit #{next_num} assigned to {tech_names} for {sched_date.strftime('%d %b %Y')} ({time_slot}). {notes}".strip()
     ))
     db.session.commit()
 
-    try:
-        notify(
-            tech.id,
-            title=f"Repair Visit #{next_num} Assigned — {e.ref_code}",
-            body=f"Site: {e.name} ({e.area or e.city or 'Surat'}). Scheduled: {sched_date.strftime('%d %b %Y')} ({time_slot}).",
-            link=url_for("admin.enquiry_detail", enq_id=e.id)
-        )
-    except Exception:
-        pass
+    for t in ev.assigned_technicians:
+        try:
+            notify(
+                t.id,
+                title=f"Repair Visit #{next_num} Assigned — {e.ref_code}",
+                body=f"Site: {e.name} ({e.area or e.city or 'Surat'}). Scheduled: {sched_date.strftime('%d %b %Y')} ({time_slot}).",
+                link=url_for("admin.enquiry_detail", enq_id=e.id)
+            )
+        except Exception:
+            pass
 
     cust_uid = e.customer_id
     if not cust_uid and e.phone:
@@ -2779,7 +2995,7 @@ def enquiry_add_repair_visit(enq_id):
             notify(
                 cust_uid,
                 title=f"Technician Visit #{next_num} Scheduled — {e.ref_code}",
-                body=f"{tech.name} has been assigned for your repair/work visit on {sched_date.strftime('%d %b %Y')} ({time_slot}).",
+                body=f"{tech_names} has been assigned for your repair/work visit on {sched_date.strftime('%d %b %Y')} ({time_slot}).",
                 link=url_for("portal.enquiry_detail", enq_id=e.id)
             )
         except Exception:
@@ -2928,6 +3144,9 @@ def enquiry_repair_checklist(enq_id, visit_id):
         if scan_path:
             r.scan_path = scan_path
 
+        for p, note in _save_media_uploads(f"enquiries/enq{e.id}"):
+            db.session.add(InquiryPhoto(inquiry_id=e.id, file_path=p, caption=note))
+
         # Update InquiryChecklistItem so admin sees the latest post-repair checklist on the enquiry
         InquiryChecklistItem.query.filter_by(inquiry_id=e.id).delete()
         pass_cnt = 0
@@ -3053,6 +3272,7 @@ def enquiry_repair_checklist(enq_id, visit_id):
 @staff_required
 def repair_visits():
     """Dedicated Repair Visits tab showing all assigned repair/execution visits."""
+    _ensure_tech_tables()
     is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
     status_filter = (request.args.get("status") or "all").strip()
     query = EnquiryVisit.query.options(
@@ -3060,7 +3280,10 @@ def repair_visits():
         joinedload(EnquiryVisit.technician),
     )
     if is_pure_tech:
-        query = query.filter(EnquiryVisit.technician_id == current_user.id)
+        query = query.filter(or_(
+            EnquiryVisit.technician_id == current_user.id,
+            EnquiryVisit.technicians.any(User.id == current_user.id),
+        ))
     all_visits = query.order_by(EnquiryVisit.scheduled_date.asc(), EnquiryVisit.id.desc()).all()
     if status_filter != "all":
         visits = [v for v in all_visits if v.status == status_filter]
@@ -3078,6 +3301,301 @@ def repair_visits():
                            counts=counts,
                            status_filter=status_filter,
                            is_pure_tech=is_pure_tech)
+
+
+@admin_bp.route("/amc-visits")
+@login_required
+@staff_required
+def amc_visits():
+    """Dedicated AMC Visits tab for technicians (and staff) showing all scheduled/completed AMC visits."""
+    _ensure_tech_tables()
+    is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
+    status_filter = (request.args.get("status") or "all").strip().lower()
+    query = Visit.query.options(
+        joinedload(Visit.contract).joinedload(Contract.customer),
+        joinedload(Visit.technician),
+    ).join(Contract, Visit.contract_id == Contract.id)
+    if is_pure_tech:
+        query = query.filter(or_(
+            Visit.technician_id == current_user.id,
+            Visit.technicians.any(User.id == current_user.id),
+            Contract.assigned_technicians.any(User.id == current_user.id),
+        ))
+    all_visits = query.order_by(Visit.scheduled_date.asc().nullslast(), Visit.id.desc()).all()
+    if status_filter != "all":
+        visits = [v for v in all_visits if v.status == status_filter]
+    else:
+        visits = all_visits
+    counts = {
+        "all": len(all_visits),
+        "scheduled": sum(1 for v in all_visits if v.status == "scheduled"),
+        "in_progress": sum(1 for v in all_visits if v.status == "in_progress"),
+        "completed": sum(1 for v in all_visits if v.status == "completed"),
+    }
+    return render_template("admin/amc_visits.html",
+                           visits=visits,
+                           counts=counts,
+                           status_filter=status_filter,
+                           is_pure_tech=is_pure_tech)
+
+
+@admin_bp.route("/enquiry/<int:enq_id>/repair-visit/<int:visit_id>/custom-checklist", methods=["GET", "POST"])
+@login_required
+@staff_required
+def enquiry_visit_custom_checklist(enq_id, visit_id):
+    """Create & fill a custom site-specific checklist for a service visit (admin or assigned technician)."""
+    _ensure_tech_tables()
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    ev = db.session.get(EnquiryVisit, visit_id) or abort(404)
+    if ev.inquiry_id != e.id:
+        abort(404)
+
+    is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
+    if is_pure_tech and current_user.id not in ev.assigned_technician_ids and e.assigned_to_id != current_user.id:
+        flash("You can only access checklists for visits assigned to you.", "warning")
+        return redirect(url_for("admin.repair_visits"))
+
+    if request.method == "POST":
+        names = request.form.getlist("item_name")
+        statuses = request.form.getlist("item_status")
+        notes = request.form.getlist("item_note")
+
+        ServiceVisitChecklistItem.query.filter_by(enquiry_visit_id=ev.id).delete()
+        count = 0
+        for idx, raw_name in enumerate(names):
+            name = (raw_name or "").strip()
+            if not name:
+                continue
+            st = (statuses[idx] if idx < len(statuses) else "pending").strip()
+            if st not in ("pending", "done", "issue", "na"):
+                st = "pending"
+            note = (notes[idx] if idx < len(notes) else "").strip() or None
+            db.session.add(ServiceVisitChecklistItem(
+                enquiry_visit_id=ev.id,
+                item=name,
+                status=st,
+                note=note,
+                created_by_id=current_user.id,
+                sort_order=count,
+            ))
+            count += 1
+
+        for p, note in _save_media_uploads(f"enquiries/enq{e.id}"):
+            db.session.add(InquiryPhoto(inquiry_id=e.id, file_path=p, caption=note))
+
+        tech_notes_val = (request.form.get("tech_notes") or "").strip()
+        if tech_notes_val:
+            ev.tech_notes = tech_notes_val
+        visit_status = (request.form.get("visit_status") or "").strip()
+        if visit_status in ("scheduled", "in_progress", "completed", "followup_needed"):
+            ev.status = visit_status
+            if visit_status == "completed" and not ev.completed_at:
+                ev.completed_at = datetime.utcnow()
+
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action=f"Custom Checklist Updated (Visit #{ev.visit_number})",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"{current_user.name} saved {count} custom checklist item(s) for Visit #{ev.visit_number}.",
+        ))
+        db.session.commit()
+        flash(f"Custom checklist saved ({count} item(s)) for Visit #{ev.visit_number}.", "success")
+        return redirect(url_for("admin.enquiry_visit_custom_checklist", enq_id=e.id, visit_id=ev.id))
+
+    return render_template("admin/service_visit_checklist.html", e=e, ev=ev, items=ev.custom_checklist)
+
+
+@admin_bp.route("/enquiry/<int:enq_id>/repair-visit/<int:visit_id>/post-decision", methods=["POST"])
+@login_required
+@staff_required
+def enquiry_visit_post_decision(enq_id, visit_id):
+    """Technician submits post-visit decision (keep/reschedule next visit, or work complete/more visit needed).
+    Does NOT notify customer — goes to Admin for approval."""
+    _ensure_tech_tables()
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    ev = db.session.get(EnquiryVisit, visit_id) or abort(404)
+    if ev.inquiry_id != e.id:
+        abort(404)
+
+    decision = (request.form.get("decision") or "").strip()
+    reason = (request.form.get("reason") or "").strip()
+    date_str = (request.form.get("requested_date") or "").strip()
+    time_str = (request.form.get("requested_time") or "").strip()
+    target_vid = request.form.get("target_visit_id", type=int)
+
+    req_date = None
+    if date_str:
+        try:
+            req_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            req_date = None
+    if time_str:
+        try:
+            time_str = datetime.strptime(time_str, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        except Exception:
+            pass
+
+    if decision == "keep_planned":
+        ev.pending_action = "keep_planned"
+        ev.pending_status = "done"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action=f"Next Visit Kept As Planned (after Visit #{ev.visit_number})",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"{current_user.name} confirmed the next scheduled visit stays as planned.",
+        ))
+        db.session.commit()
+        flash("Next scheduled visit kept as planned.", "success")
+    elif decision == "work_complete":
+        ev.pending_action = "work_complete"
+        ev.pending_status = "done"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action=f"Work Confirmed Complete (Visit #{ev.visit_number})",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"{current_user.name} confirmed all work is complete after Visit #{ev.visit_number}.",
+        ))
+        db.session.commit()
+        notify_managers(
+            f"All Service Work Complete — {e.ref_code}",
+            f"{current_user.name} confirmed all work is complete after Visit #{ev.visit_number}. Ready for admin closure/AMC suggestion.",
+            link=url_for("admin.enquiry_detail", enq_id=e.id),
+        )
+        flash("Marked work complete and notified Admin.", "success")
+    elif decision in ("reschedule_next", "more_visit_needed"):
+        if not reason or not req_date:
+            flash("Please provide both a reason and a requested date.", "warning")
+            return redirect(request.referrer or url_for("admin.enquiry_detail", enq_id=e.id))
+        ev.pending_action = "reschedule_next" if decision == "reschedule_next" else "add_visit"
+        ev.pending_status = "pending"
+        ev.pending_reason = reason
+        ev.pending_date = req_date
+        ev.pending_time = time_str or None
+        ev.pending_target_visit_id = target_vid if decision == "reschedule_next" else None
+        ev.pending_requested_by_id = current_user.id
+        label = "Reschedule Next Visit Requested" if decision == "reschedule_next" else "Additional Visit Requested"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action=label,
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"{current_user.name} requested {label.lower()} for {req_date:%d %b %Y}"
+                    + (f" ({time_str})" if time_str else "")
+                    + f". Reason: {reason} (Awaiting Admin approval — client not yet notified).",
+        ))
+        db.session.commit()
+        notify_managers(
+            f"{label} — {e.ref_code}",
+            f"{current_user.name} requested for {req_date:%d %b %Y}: {reason}. Review and approve in Enquiry Details.",
+            link=url_for("admin.enquiry_detail", enq_id=e.id),
+        )
+        flash("Request sent to Admin for approval. Customer will be notified once Admin approves.", "success")
+    else:
+        flash("Invalid decision.", "warning")
+
+    return redirect(request.referrer or url_for("admin.enquiry_detail", enq_id=e.id))
+
+
+@admin_bp.route("/enquiry/<int:enq_id>/repair-visit/<int:visit_id>/admin-approve", methods=["POST"])
+@login_required
+@manager_required
+def enquiry_visit_admin_approve(enq_id, visit_id):
+    """Admin approves or rejects technician's reschedule / additional visit request.
+    Customer is notified ONLY upon approval."""
+    _ensure_tech_tables()
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    ev = db.session.get(EnquiryVisit, visit_id) or abort(404)
+    if ev.inquiry_id != e.id or ev.pending_status != "pending":
+        flash("No pending request to review.", "info")
+        return redirect(url_for("admin.enquiry_detail", enq_id=e.id))
+
+    action = (request.form.get("approve_action") or "").strip()
+    if action == "reject":
+        ev.pending_status = "rejected"
+        db.session.add(InquiryHistory(
+            inquiry_id=e.id,
+            action="Technician Visit Request Rejected",
+            actor_id=current_user.id,
+            actor_name=current_user.name,
+            details=f"Admin {current_user.name} rejected the request ({ev.pending_reason}).",
+        ))
+        db.session.commit()
+        if ev.pending_requested_by_id:
+            notify(ev.pending_requested_by_id, f"Visit Request Declined — {e.ref_code}",
+                   f"Your request for {ev.pending_date:%d %b %Y} was declined by Admin.",
+                   link=url_for("admin.enquiry_detail", enq_id=e.id))
+        flash("Request rejected.", "info")
+        return redirect(url_for("admin.enquiry_detail", enq_id=e.id))
+
+    if action == "approve":
+        cust_uid = e.customer_id
+        if not cust_uid and e.phone:
+            _cu = User.query.filter_by(phone=e.phone).first()
+            if _cu:
+                cust_uid = _cu.id
+
+        if ev.pending_action == "reschedule_next" and ev.pending_target_visit_id:
+            target = db.session.get(EnquiryVisit, ev.pending_target_visit_id)
+            if target and target.inquiry_id == e.id:
+                target.scheduled_date = ev.pending_date
+                if ev.pending_time:
+                    target.time_slot = ev.pending_time
+                ev.pending_status = "approved"
+                db.session.add(InquiryHistory(
+                    inquiry_id=e.id,
+                    action=f"Visit #{target.visit_number} Rescheduled (Approved)",
+                    actor_id=current_user.id,
+                    actor_name=current_user.name,
+                    details=f"Admin approved reschedule of Visit #{target.visit_number} to {target.scheduled_date:%d %b %Y}"
+                            + (f" ({target.time_slot})" if target.time_slot else "")
+                            + f". Reason: {ev.pending_reason}",
+                ))
+                db.session.commit()
+                if cust_uid:
+                    notify(cust_uid, f"Service Visit #{target.visit_number} Rescheduled — {e.ref_code}",
+                           f"Your Visit #{target.visit_number} has been rescheduled to {target.scheduled_date:%d %b %Y} ({target.time_slot or 'Standard'}).",
+                           link=url_for("portal.enquiry_detail", enq_id=e.id))
+                for t in target.assigned_technicians:
+                    notify(t.id, f"Reschedule Approved — {e.ref_code}",
+                           f"Visit #{target.visit_number} moved to {target.scheduled_date:%d %b %Y}.",
+                           link=url_for("admin.enquiry_detail", enq_id=e.id))
+                flash(f"Approved! Visit #{target.visit_number} rescheduled and customer notified.", "success")
+        elif ev.pending_action == "add_visit":
+            next_num = (len(e.repair_visits) + 1) if getattr(e, "repair_visits", None) else 1
+            new_ev = EnquiryVisit(
+                inquiry_id=e.id,
+                visit_number=next_num,
+                scheduled_date=ev.pending_date,
+                time_slot=ev.pending_time or "10:00 AM – 01:00 PM",
+                status="scheduled",
+                notes=ev.pending_reason or "Additional service visit approved by Admin.",
+            )
+            tech_ids = ev.assigned_technician_ids or ([e.assigned_to_id] if e.assigned_to_id else [])
+            new_ev.set_technicians(tech_ids)
+            db.session.add(new_ev)
+            ev.pending_status = "approved"
+            db.session.add(InquiryHistory(
+                inquiry_id=e.id,
+                action=f"Additional Visit #{next_num} Approved & Scheduled",
+                actor_id=current_user.id,
+                actor_name=current_user.name,
+                details=f"Admin approved additional Visit #{next_num} for {new_ev.scheduled_date:%d %b %Y} ({new_ev.time_slot}). Reason: {ev.pending_reason}",
+            ))
+            db.session.commit()
+            if cust_uid:
+                notify(cust_uid, f"Service Visit #{next_num} Scheduled — {e.ref_code}",
+                       f"An additional service visit has been scheduled for {new_ev.scheduled_date:%d %b %Y} ({new_ev.time_slot}).",
+                       link=url_for("portal.enquiry_detail", enq_id=e.id))
+            for t in new_ev.assigned_technicians:
+                notify(t.id, f"Visit #{next_num} Approved & Assigned — {e.ref_code}",
+                       f"Scheduled for {new_ev.scheduled_date:%d %b %Y} ({new_ev.time_slot}).",
+                       link=url_for("admin.enquiry_detail", enq_id=e.id))
+            flash(f"Approved! Visit #{next_num} scheduled and customer notified.", "success")
+
+    return redirect(url_for("admin.enquiry_detail", enq_id=e.id))
 
 
 @admin_bp.route("/enquiry/<int:enq_id>/respond", methods=["POST"])
@@ -3446,6 +3964,7 @@ def analytics():
 @staff_required
 def tickets():
     """List all support tickets & site backlog tasks for staff."""
+    SupportTicket.ensure_project_columns()
     status_filter = request.args.get("status", "").strip().lower()
     q = SupportTicket.query
 
@@ -3478,6 +3997,52 @@ def tickets():
                            scheduled_count=scheduled_count,
                            status_filter=status_filter,
                            active_contracts=active_contracts, techs=techs)
+
+
+@admin_bp.route("/project-complaints")
+@login_required
+@staff_required
+def project_complaints():
+    """Dedicated Admin tab for project-level complaints (visit or whole project, against technician/admin, reason & problem)."""
+    SupportTicket.ensure_project_columns()
+    scope_filter = request.args.get("scope", "").strip().lower()
+    against_filter = request.args.get("against", "").strip().lower()
+    status_filter = request.args.get("status", "").strip().lower()
+
+    base_q = SupportTicket.query.filter(
+        or_(
+            SupportTicket.contract_id.isnot(None),
+            SupportTicket.enquiry_id.isnot(None),
+            SupportTicket.complaint_scope.isnot(None),
+            SupportTicket.category == "project_complaint",
+        )
+    )
+    q = base_q
+    if scope_filter in ("visit", "whole_project"):
+        q = q.filter(SupportTicket.complaint_scope == scope_filter)
+    if against_filter in ("technician", "admin", "both", "service_quality", "other"):
+        q = q.filter(SupportTicket.complaint_against == against_filter)
+    if status_filter in ("open", "acknowledged", "resolved", "closed"):
+        q = q.filter(SupportTicket.status == status_filter)
+
+    items = q.order_by(SupportTicket.created_at.desc()).all()
+    all_proj = base_q.all()
+    counts = {
+        "total": len(all_proj),
+        "open": sum(1 for t in all_proj if t.status in ("open", "acknowledged")),
+        "visit": sum(1 for t in all_proj if t.complaint_scope == "visit"),
+        "whole_project": sum(1 for t in all_proj if t.complaint_scope == "whole_project"),
+        "technician": sum(1 for t in all_proj if t.complaint_against in ("technician", "both")),
+        "admin": sum(1 for t in all_proj if t.complaint_against in ("admin", "both")),
+    }
+    return render_template(
+        "admin/project_complaints.html",
+        tickets=items,
+        counts=counts,
+        scope_filter=scope_filter,
+        against_filter=against_filter,
+        status_filter=status_filter,
+    )
 
 
 @admin_bp.route("/ticket/new", methods=["POST"])

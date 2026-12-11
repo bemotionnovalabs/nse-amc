@@ -1,0 +1,98 @@
+{% extends "base_ops.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}AMC Visits — Ops Console{% endblock %}
+{% block content %}
+<section class="max-w-6xl mx-auto px-4 py-8">
+  <div class="flex items-center justify-between flex-wrap gap-3 mb-5">
+    <div>
+      <h1 class="text-2xl font-extrabold text-navy-900">AMC Visits</h1>
+      <p class="text-sm text-slate-500 mt-0.5">All AMC maintenance visits assigned to you — schedule dates, exact timings, and project details.</p>
+    </div>
+    <a href="{{ url_for('admin.day_plan') }}" class="text-xs font-semibold text-primary hover:underline">← Back to Day Plan</a>
+  </div>
+
+  <!-- KPI strip -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+    <div class="card p-4 border-l-4 border-l-navy-800">
+      <div class="text-2xl font-extrabold text-ink">{{ counts.all }}</div>
+      <div class="text-xs text-ink-subtle font-medium mt-0.5">Total Assigned Visits</div>
+    </div>
+    <div class="card p-4 border-l-4 border-l-blue-500">
+      <div class="text-2xl font-extrabold text-ink">{{ counts.scheduled }}</div>
+      <div class="text-xs text-ink-subtle font-medium mt-0.5">Scheduled</div>
+    </div>
+    <div class="card p-4 border-l-4 border-l-amber-500">
+      <div class="text-2xl font-extrabold text-ink">{{ counts.in_progress }}</div>
+      <div class="text-xs text-ink-subtle font-medium mt-0.5">In Progress</div>
+    </div>
+    <div class="card p-4 border-l-4 border-l-emerald-500">
+      <div class="text-2xl font-extrabold text-ink">{{ counts.completed }}</div>
+      <div class="text-xs text-ink-subtle font-medium mt-0.5">Completed</div>
+    </div>
+  </div>
+
+  <!-- Filter chips -->
+  <div class="flex flex-wrap gap-2 mb-5">
+    {% for label, val, cnt in [
+      ('All', 'all', counts.all),
+      ('Scheduled', 'scheduled', counts.scheduled),
+      ('In Progress', 'in_progress', counts.in_progress),
+      ('Completed', 'completed', counts.completed),
+    ] %}
+    <a href="{{ url_for('admin.amc_visits', status=val) }}" class="filter-chip {{ 'active' if status_filter == val }}">
+      {{ label }} ({{ cnt }})
+    </a>
+    {% endfor %}
+  </div>
+
+  {% if visits %}
+  <div class="space-y-3">
+    {% for v in visits %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-slate-300 transition flex items-start justify-between flex-wrap gap-4">
+      <div class="space-y-1 flex-1 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-100 text-navy-900">{{ v.contract.reference if v.contract else 'AMC' }}</span>
+          <span class="text-sm font-bold text-navy-900">{{ v.label }}</span>
+          {{ status_badge(v.status) }}
+        </div>
+        <div class="text-sm font-semibold text-slate-800">
+          {{ v.contract.site_name or v.contract.applicant_name or 'AMC Site' if v.contract else 'Site' }}
+          {% if v.contract and v.contract.area %}<span class="text-xs text-slate-500 font-normal">· {{ v.contract.area }}</span>{% endif %}
+        </div>
+        {% if v.contract and v.contract.site_address %}
+        <div class="text-xs text-slate-500">{{ v.contract.site_address }}</div>
+        {% endif %}
+        <div class="text-xs text-slate-600 pt-1 flex flex-wrap gap-x-4 gap-y-1">
+          <span>📅 <strong>{{ v.scheduled_date|datefmt if v.scheduled_date else 'TBD' }}</strong>{% if v.scheduled_time_label %} at <strong>{{ v.scheduled_time_label }}</strong>{% endif %}</span>
+          {% if v.assigned_technicians_label %}<span>👷 {{ v.assigned_technicians_label }}</span>{% endif %}
+        </div>
+        {% if v.technician_note %}
+        <div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1">
+          <strong>Instructions:</strong> {{ v.technician_note }}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        {% if v.status in ('scheduled', 'in_progress') %}
+        <form method="post" action="{{ url_for('admin.tech_leaving', kind='visit', target_id=v.id) }}" class="m-0">
+          <button type="submit" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer">
+            🚗 Leaving Now
+          </button>
+        </form>
+        {% endif %}
+        <a href="{{ url_for('admin.visit', visit_id=v.id) }}" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-navy-800 hover:bg-navy-700 text-white">
+          Open Visit →
+        </a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
+    <p class="font-semibold text-navy-900">No AMC visits found</p>
+    <p class="text-xs mt-1">Assigned AMC maintenance visits will appear here with their dates, timings, and site details.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

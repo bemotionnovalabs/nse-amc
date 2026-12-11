@@ -53,7 +53,10 @@
         </div>
         <p class="text-sm text-ink mt-0.5 font-medium">{{ t.title }}</p>
         <p class="text-xs text-ink-subtle mt-0.5">{{ t.created_at.strftime('%d %b %Y') }}
-          {% if t.contract %} · {{ t.contract.reference }}{% endif %}</p>
+          {% if t.contract %} · {{ t.contract.reference }}{% elif t.enquiry %} · {{ t.enquiry.ref_code }}{% endif %}
+          {% if t.complaint_scope %} · {{ t.scope_label }}{% endif %}
+          {% if t.complaint_against %} · Against: {{ t.against_label }}{% endif %}
+          {% if t.complaint_reason %} · {{ t.complaint_reason }}{% endif %}</p>
       </div>
       <svg class="w-4 h-4 text-ink-subtle flex-shrink-0 mt-1" viewBox="0 0 24 24" fill="none"
            stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
@@ -70,58 +73,7 @@
   {% endif %}
 </section>
 
-<!-- Raise Complaint Modal -->
-<div id="raiseModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4"
-     style="background:rgba(0,0,0,0.5)">
-  <div class="bg-white dark:bg-[var(--s1)] rounded-2xl shadow-2xl w-full max-w-lg">
-    <div class="flex items-center justify-between px-6 pt-5 pb-3 border-b border-hairline">
-      <h2 class="font-bold text-ink">Raise a complaint</h2>
-      <button onclick="document.getElementById('raiseModal').classList.add('hidden')"
-              class="text-ink-subtle hover:text-ink text-xl leading-none">&times;</button>
-    </div>
-    <form method="post" action="{{ url_for('portal.raise_ticket') }}"
-          enctype="multipart/form-data" class="p-6 space-y-4">
-      <div>
-        <label class="block text-sm font-medium text-ink-muted mb-1">Subject / title <span class="text-danger">*</span></label>
-        <input name="title" required placeholder="e.g. Technician did not arrive on scheduled date"
-               class="w-full px-3 py-2.5 rounded-lg border border-hairline text-sm">
-      </div>
-      <div>
-        <label class="block text-sm font-medium text-ink-muted mb-1">Describe the issue <span class="text-danger">*</span></label>
-        <textarea name="description" required rows="4"
-                  placeholder="Please describe what happened in detail…"
-                  class="w-full px-3 py-2.5 rounded-lg border border-hairline text-sm"></textarea>
-      </div>
-      {% if contracts %}
-      <div>
-        <label class="block text-sm font-medium text-ink-muted mb-1">Related contract (optional)</label>
-        <select name="contract_id" class="w-full px-3 py-2.5 rounded-lg border border-hairline text-sm">
-          <option value="">— not specific to a contract —</option>
-          {% for c in contracts %}
-          <option value="{{ c.id }}">{{ c.reference }} — {{ c.site_name or c.applicant_name }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% endif %}
-      <div>
-        <label class="block text-sm font-medium text-ink-muted mb-1">Priority</label>
-        <select name="priority" class="w-full px-3 py-2.5 rounded-lg border border-hairline text-sm">
-          <option value="normal">Normal</option>
-          <option value="high">High — urgent issue</option>
-          <option value="low">Low — general feedback</option>
-        </select>
-      </div>
-      <!-- Voice note widget -->
-      {% from "_macros.html" import voice_note_widget %}
-      {{ voice_note_widget("voice_note", "Record a voice note (optional)") }}
-
-      <div class="flex gap-3 pt-2">
-        <button type="submit" class="btn btn-primary text-sm flex-1">Submit complaint</button>
-        <button type="button"
-                onclick="document.getElementById('raiseModal').classList.add('hidden')"
-                class="btn btn-ghost text-sm">Cancel</button>
-      </div>
-    </form>
-  </div>
-</div>
+<!-- Raise Project Complaint Modal -->
+{% set modal_id = 'raiseModal' %}
+{% include "portal/_project_complaint_modal.html" %}
 {% endblock %}

@@ -67,9 +67,35 @@
         <p class="text-ink-subtle mt-1">{{ sq.service_type.upper() }} quotation · {{ sq.created_at.strftime('%d %b %Y') }}</p>
         {% if sq.project_name %}<p class="font-semibold text-ink mt-1">{{ sq.project_name }}</p>{% endif %}
       </div>
-      <!-- Status badge -->
-      {% set sc = {'draft':'bg-slate-100 text-slate-700','sent':'bg-blue-50 text-blue-800','viewed':'bg-indigo-50 text-indigo-800','negotiation_requested':'bg-amber-50 text-amber-800','accepted':'bg-green-50 text-green-800','rejected':'bg-red-50 text-red-800'}.get(sq.status,'bg-slate-100 text-slate-700') %}
-      <span class="px-3 py-1 rounded-full text-sm font-semibold {{ sc }}">{{ sq.status_label }}</span>
+      <!-- Status badge & Linked Project shortcuts -->
+      <div class="flex flex-wrap items-center gap-2">
+        {% if sq.contract_id %}
+        <a href="{{ url_for('admin.contract', contract_id=sq.contract_id) }}"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-navy-800 text-white hover:bg-navy-700 shadow-xs">
+          View AMC Project →
+        </a>
+        {% endif %}
+        {% if sq.inquiry_id %}
+        <a href="{{ url_for('admin.enquiry_detail', enq_id=sq.inquiry_id) }}"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-xs">
+          View Enquiry Project ({{ sq.inquiry.ref_code if sq.inquiry else '#' ~ sq.inquiry_id }}) →
+        </a>
+        {% endif %}
+        {% if sq.service_request_id %}
+        <a href="{{ url_for('admin.service_request', req_id=sq.service_request_id) }}"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-white hover:bg-slate-700 shadow-xs">
+          View Service Request →
+        </a>
+        {% endif %}
+        {% if not sq.contract_id and not sq.inquiry_id and not sq.service_request_id and sq.customer_id %}
+        <a href="{{ url_for('admin.client_portfolio', user_id=sq.customer_id) }}"
+           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-navy-900 border border-slate-300 hover:bg-slate-200">
+          View Customer Portfolio →
+        </a>
+        {% endif %}
+        {% set sc = {'draft':'bg-slate-100 text-slate-700','sent':'bg-blue-50 text-blue-800','viewed':'bg-indigo-50 text-indigo-800','negotiation_requested':'bg-amber-50 text-amber-800','accepted':'bg-green-50 text-green-800','rejected':'bg-red-50 text-red-800'}.get(sq.status,'bg-slate-100 text-slate-700') %}
+        <span class="px-3 py-1 rounded-full text-sm font-semibold {{ sc }}">{{ sq.status_label }}</span>
+      </div>
     </div>
 
     <!-- Client info -->
@@ -101,7 +127,7 @@
         <form method="post" class="m-0">
           <input type="hidden" name="action" value="remove_amc">
           <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition cursor-pointer">
-            No AMC (Simple Quotation Only)
+            One-Time Service / Visit Only (Simple Quotation)
           </button>
         </form>
       </div>
@@ -148,7 +174,7 @@
     <div class="mt-5 p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50/40">
       <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
         <div>
-          <span class="text-xs font-bold uppercase tracking-wider text-emerald-900">Assign Site Repair / Work Visit</span>
+          <span class="text-xs font-bold uppercase tracking-wider text-emerald-900">Assign Site Service / Work Visit</span>
           <p class="text-xs text-emerald-700 mt-0.5">Client accepted {{ sq.reference }}. Assign a technician to complete the work (and add follow-up visits if needed).</p>
         </div>
         <a href="{{ url_for('admin.enquiry_detail', enq_id=linked_enquiry.id) }}" class="text-xs font-semibold text-primary hover:underline">Open Enquiry {{ linked_enquiry.ref_code }} →</a>
@@ -201,7 +227,7 @@
           </button>
         </div>
         <div class="sm:col-span-4">
-          <input type="text" name="notes" placeholder="Repair / work scope instructions for technician (optional)..."
+          <input type="text" name="notes" placeholder="Service / work scope instructions for technician (optional)..."
                  class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
         </div>
       </form>
@@ -372,13 +398,14 @@
         </tr>
         {% if not sq.is_paid and sq.status in ('draft', 'sent', 'viewed', 'negotiation_requested') %}
         <tr>
-          <td colspan="4" class="px-4 py-2 text-right text-emerald-700 font-medium">Discount (₹)</td>
-          <td class="px-4 py-2 text-right">
-            <form method="post" class="inline-flex items-center justify-end gap-1.5 m-0">
+          <td colspan="3" class="px-4 py-2.5 text-right text-emerald-700 font-medium">Discount (₹)</td>
+          <td colspan="2" class="px-4 py-2.5 text-right">
+            <form method="post" class="inline-flex items-center justify-end gap-2 m-0">
               <input type="hidden" name="action" value="update_discount">
-              <input type="number" step="0.01" min="0" name="discount_amount" value="{{ sq.discount_amount or 0 }}"
-                     class="w-24 px-2 py-1 text-right text-xs rounded-lg border border-slate-300 bg-white">
-              <button type="submit" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer">Apply</button>
+              <input type="number" step="any" min="0" inputmode="decimal" name="discount_amount" value="{{ sq.discount_amount or 0 }}" placeholder="0"
+                     style="width:128px;min-width:128px;"
+                     class="px-3 py-1.5 text-right text-sm font-semibold rounded-lg border border-slate-300 bg-white text-slate-900 focus:outline-none focus:border-primary">
+              <button type="submit" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer">Apply</button>
             </form>
           </td>
         </tr>

@@ -55,7 +55,7 @@
             endif %}>Fire Safety Inspection & AMC</option>
           <option value="Fire Extinguisher Refilling & Servicing">Fire Extinguisher Refilling & Servicing</option>
           <option value="Fire Hydrant & Hose Reel System Inspection">Fire Hydrant & Hose Reel System Inspection</option>
-          <option value="Fire Alarm & Detection System Repair">Fire Alarm & Detection System Repair</option>
+          <option value="Fire Alarm & Detection System Service">Fire Alarm & Detection System Service</option>
           <option value="Automatic Sprinkler System Maintenance">Automatic Sprinkler System Maintenance</option>
           <option value="Fire NOC Renewal & Audit Consultation">Fire NOC Renewal & Audit Consultation</option>
           <option value="General Question / Other">General Question / Other</option>
@@ -171,45 +171,56 @@
   (function () {
     var btn = document.getElementById('useLocationBtn');
     if (!btn) return;
+    var defaultBtnHtml = btn.innerHTML;
+    function resetBtn() {
+      btn.disabled = false;
+      btn.innerHTML = defaultBtnHtml;
+    }
     function applyCoords(lat, lng, status, fallbackLabel) {
       document.getElementById('latitude').value = lat;
       document.getElementById('longitude').value = lng;
-      status.innerHTML = 'Location captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+      status.innerHTML = 'Location captured &#10003; (fetching address…) <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
       var addr = document.querySelector('[name="site_address"]');
       var area = document.querySelector('[name="area"]');
-      fetch('https://nominatim.openstreetmap.org/reverse?format=json&lat=' + lat + '&lon=' + lng)
+      fetch('/geo/reverse?lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng))
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (data) {
-          if (data && data.display_name) {
-            if (addr) addr.value = data.display_name;
-            if (area && data.address) {
-              area.value = data.address.suburb || data.address.neighbourhood || data.address.city_district || data.address.town || area.value;
-            }
-          } else if (addr && !addr.value.trim()) {
-            addr.value = fallbackLabel || ('Near ' + lat + ', ' + lng + ' (GPS location)');
+          if (data && data.ok && data.address) {
+            if (addr) addr.value = data.address;
+            if (area && data.area) area.value = data.area;
+            status.innerHTML = 'Location &amp; address captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+          } else {
+            if (addr && !addr.value.trim()) addr.value = fallbackLabel || ('Near ' + lat + ', ' + lng + ' (GPS location)');
+            status.innerHTML = 'Coordinates captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
           }
+          resetBtn();
         })
         .catch(function () {
           if (addr && !addr.value.trim()) addr.value = fallbackLabel || ('Near ' + lat + ', ' + lng + ' (GPS location)');
+          status.innerHTML = 'Coordinates captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+          resetBtn();
         });
     }
     function ipFallback(status, reason) {
-      fetch('https://ipwho.is/')
+      fetch('/geo/ip')
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
-          if (d && d.success && d.latitude && d.longitude) {
-            var label = [d.city, d.region, d.country].filter(Boolean).join(', ');
-            applyCoords(Number(d.latitude).toFixed(6), Number(d.longitude).toFixed(6), status, label);
+          if (d && d.ok && d.lat && d.lng) {
+            applyCoords(d.lat, d.lng, status, d.label);
           } else {
             status.textContent = reason || 'Could not get location. Please type the address instead.';
+            resetBtn();
           }
         })
         .catch(function () {
           status.textContent = reason || 'Could not get location. Please type the address instead.';
+          resetBtn();
         });
     }
     btn.addEventListener('click', function () {
       var status = document.getElementById('locStatus');
+      btn.disabled = true;
+      btn.textContent = 'Detecting location…';
       if (!navigator.geolocation) {
         status.textContent = 'Detecting approximate location…';
         ipFallback(status, 'Location not supported on this device.');
@@ -227,9 +238,10 @@
         navigator.geolocation.getCurrentPosition(function (pos2) {
           applyCoords(pos2.coords.latitude.toFixed(6), pos2.coords.longitude.toFixed(6), status);
         }, function () {
+          status.textContent = 'GPS unavailable. Trying approximate location…';
           ipFallback(status, 'Could not get GPS location. Please type the address instead.');
-        }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 });
-      }, { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 });
+        }, { enableHighAccuracy: false, timeout: 5000, maximumAge: 120000 });
+      }, { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 });
     });
   })();
 </script>

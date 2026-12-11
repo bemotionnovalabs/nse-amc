@@ -236,6 +236,7 @@ def dashboard():
 @login_required
 @customer_required
 def contract(contract_id):
+    SupportTicket.ensure_project_columns()
     c = _own_contract(contract_id)
     health_reports = HealthCheckReport.query.filter_by(
         contract_id=c.id, status="completed").order_by(
@@ -966,14 +967,52 @@ def enquiry_amc_respond(enq_id):
             site_name=e.subject or e.service_requirement or f"Site ({e.ref_code})",
             site_address=e.address or current_user.address,
             area=e.area or current_user.area,
+            application_notes=f"category:amc | Accepted from {e.ref_code}",
             latitude=e.latitude,
             longitude=e.longitude,
             price=matched_plan.price if matched_plan else 0,
             total_visits=matched_plan.visits_per_year if matched_plan else 4,
-            payment_status="unpaid",
+            payment_status="pending",
         )
         db.session.add(c)
         db.session.flush()
+
+        # Create the linked ServiceQuotation (accepted) so the customer can pay
+        # and the Admin can activate & generate/assign visits just like standard AMC requests.
+        from ..models import ServiceQuotationItem
+        plan_title = matched_plan.name if matched_plan else "Standard Annual AMC"
+        sq = ServiceQuotation(
+            service_type="amc",
+            customer_name=c.applicant_name or "Customer",
+            customer_phone=c.applicant_phone,
+            customer_email=c.applicant_email,
+            project_name=c.site_name,
+            customer_address=c.site_address,
+            contract_id=c.id,
+            inquiry_id=e.id,
+            customer_id=current_user.id,
+            gst_percent=18.0,
+            valid_days=30,
+            status="accepted",
+            payment_status="pending",
+            responded_at=datetime.utcnow(),
+            notes=f"Accepted from AMC recommendation on {e.ref_code}.",
+        )
+        sq.generate_number()
+        sq.ensure_token()
+        db.session.add(sq)
+        db.session.flush()
+        db.session.add(ServiceQuotationItem(
+            quotation_id=sq.id,
+            category="Annual Maintenance Contract",
+            description=f"{plan_title} ({c.total_visits} scheduled visits/year)",
+            unit="Year",
+            quantity=1.0,
+            rate=float(c.price or 0),
+            sort_order=1,
+        ))
+        db.session.flush()
+        c.price = int(round(sq.grand_total or c.price or 0))
         db.session.add(InquiryHistory(
             inquiry_id=e.id,
             action="AMC Recommendation Accepted",
@@ -1239,6 +1278,7 @@ def enquiries():
 def enquiry_detail(enq_id):
     """Customer Portal detail view for a single enquiry with live visits & history updates."""
     from ..models import FormAttachment
+    SupportTicket.ensure_project_columns()
     e = db.session.get(Enquiry, enq_id) or abort(404)
     phone_digits = "".join(filter(str.isdigit, current_user.phone or ""))
     phone_last10 = phone_digits[-10:] if len(phone_digits) >= 10 else phone_digits
@@ -1599,13 +1639,17 @@ def amc_certificate(contract_id):
 @customer_required
 def tickets():
     """List all support tickets raised by this customer."""
+    SupportTicket.ensure_project_columns()
     my_tickets = SupportTicket.query.filter_by(customer_id=current_user.id)\
         .order_by(SupportTicket.created_at.desc()).all()
-    # Contracts for the "raise complaint" dropdown
+    # Contracts & Enquiries for the "raise complaint" dropdown
     my_contracts = Contract.query.filter_by(customer_id=current_user.id)\
         .filter(Contract.status.in_(["active", "pending"])).all()
+    my_enquiries = Enquiry.query.filter(
+        or_(Enquiry.customer_id == current_user.id, Enquiry.phone == current_user.phone)
+    ).order_by(Enquiry.created_at.desc()).all()
     return render_template("portal/tickets.html",
-                           tickets=my_tickets, contracts=my_contracts)
+                           tickets=my_tickets, contracts=my_contracts, enquiries=my_enquiries)
 
 
 @portal_bp.route("/tickets/raise", methods=["POST"])
@@ -1613,35 +1657,78 @@ def tickets():
 @customer_required
 def raise_ticket():
     """Create a new support ticket (called from a modal form on any portal page)."""
+    SupportTicket.ensure_project_columns()
     title       = request.form.get("title", "").strip()
     description = request.form.get("description", "").strip()
     voice_note  = request.form.get("voice_note", "").strip()
     contract_id = request.form.get("contract_id") or None
+    enquiry_id  = request.form.get("enquiry_id") or None
     visit_id    = request.form.get("visit_id") or None
     priority    = request.form.get("priority", "normal")
+    complaint_scope   = (request.form.get("complaint_scope") or "").strip() or None
+    complaint_against = (request.form.get("complaint_against") or "").strip() or None
+    complaint_reason  = (request.form.get("complaint_reason") or "").strip() or None
+    if complaint_reason == "Other" and request.form.get("complaint_reason_other", "").strip():
+        complaint_reason = request.form.get("complaint_reason_other", "").strip()
+
+    # Support combined project selector value like "contract:12" or "enquiry:5"
+    project_ref = (request.form.get("project_ref") or "").strip()
+    if project_ref.startswith("contract:") and not contract_id:
+        contract_id = project_ref.split(":", 1)[1]
+    elif project_ref.startswith("enquiry:") and not enquiry_id:
+        enquiry_id = project_ref.split(":", 1)[1]
 
     if not title or not description:
         flash("Please fill in the title and description.", "warning")
         return redirect(request.referrer or url_for("portal.tickets"))
 
+    site_name = None
     # Ownership check
     if contract_id:
-        c = db.session.get(Contract, int(contract_id))
-        if not c or c.customer_id != current_user.id:
+        try:
+            c = db.session.get(Contract, int(contract_id))
+            if not c or c.customer_id != current_user.id:
+                contract_id = None
+            else:
+                site_name = c.site_name or c.reference
+        except (ValueError, TypeError):
             contract_id = None
-    if visit_id:
-        v = db.session.get(Visit, int(visit_id))
-        if not v or (v.contract and v.contract.customer_id != current_user.id):
+    if enquiry_id:
+        try:
+            enq = db.session.get(Enquiry, int(enquiry_id))
+            if not enq or (enq.customer_id != current_user.id and enq.phone != current_user.phone):
+                enquiry_id = None
+            elif not site_name:
+                site_name = enq.subject or enq.address or enq.ref_code
+        except (ValueError, TypeError):
+            enquiry_id = None
+    if visit_id and complaint_scope in (None, "", "visit"):
+        try:
+            v = db.session.get(Visit, int(visit_id))
+            if not v or (v.contract and v.contract.customer_id != current_user.id):
+                visit_id = None
+            elif not contract_id and v.contract_id:
+                contract_id = v.contract_id
+        except (ValueError, TypeError):
             visit_id = None
+    elif complaint_scope == "whole_project":
+        visit_id = None
 
+    is_project = bool(contract_id or enquiry_id or complaint_scope)
     ticket = SupportTicket(
         customer_id=current_user.id,
         contract_id=int(contract_id) if contract_id else None,
+        enquiry_id=int(enquiry_id) if enquiry_id else None,
         visit_id=int(visit_id) if visit_id else None,
         title=title,
         description=description,
         voice_note=voice_note or None,
         priority=priority,
+        category="project_complaint" if is_project else "complaint",
+        site_name=site_name,
+        complaint_scope=complaint_scope,
+        complaint_against=complaint_against,
+        complaint_reason=complaint_reason,
     )
     db.session.add(ticket)
     db.session.flush()   # get ticket.id for attachments

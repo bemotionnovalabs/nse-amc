@@ -86,7 +86,7 @@
           <span id="previewGST" class="font-semibold w-28 text-right">₹0.00</span>
         </div>
         <div class="flex gap-8 items-center">
-          <span class="text-ink-subtle">Discount (₹): <input name="discount_amount" id="discountAmt" type="number" step="0.01" min="0" value="{{ sq.discount_amount or 0 }}" class="w-24 px-2 py-0.5 text-right text-xs inline border border-hairline-strong rounded" oninput="updateTotals()"></span>
+          <span class="text-ink-subtle flex items-center gap-2">Discount (₹): <input name="discount_amount" id="discountAmt" type="number" step="any" min="0" inputmode="decimal" value="{{ sq.discount_amount or 0 }}" placeholder="0" style="width:128px;min-width:128px;" class="px-3 py-1.5 text-right text-sm font-semibold bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:border-primary" oninput="updateTotals()"></span>
           <span id="previewDiscount" class="font-semibold text-emerald-700 w-28 text-right">-₹0.00</span>
         </div>
         <div class="flex gap-8 border-t border-hairline pt-2 mt-1"><span class="font-bold text-ink">Grand Total:</span><span id="previewTotal" class="font-extrabold text-ink w-28 text-right">₹0.00</span></div>

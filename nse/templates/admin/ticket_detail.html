@@ -26,7 +26,11 @@
           <div>Phone: {% if can_see_customer_contact %}<a href="tel:{{ ticket.caller_phone or (ticket.customer.phone if ticket.customer else '') }}" class="text-primary">{{ ticket.caller_phone or (ticket.customer.phone if ticket.customer else '—') }}</a>{% else %}<span class="text-ink-subtle italic">[Protected]</span>{% endif %}</div>
           <div>Raised: <span class="text-ink">{{ ticket.created_at.strftime('%d %b %Y %H:%M') }}</span></div>
           {% if ticket.contract %}<div>Contract: <a href="{{ url_for('admin.contract', contract_id=ticket.contract_id) }}" class="text-primary">{{ ticket.contract.reference }}</a></div>{% endif %}
+          {% if ticket.enquiry %}<div>Enquiry: <a href="{{ url_for('admin.enquiry_detail', enq_id=ticket.enquiry_id) }}" class="text-primary">{{ ticket.enquiry.ref_code }}</a></div>{% endif %}
           {% if ticket.visit %}<div>Visit: <a href="{{ url_for('admin.visit', visit_id=ticket.visit_id) }}" class="text-primary">{{ ticket.visit.label }}</a></div>{% endif %}
+          {% if ticket.complaint_scope %}<div>Scope: <span class="text-ink font-medium">{{ ticket.scope_label }}</span></div>{% endif %}
+          {% if ticket.complaint_against %}<div>Against: <span class="text-ink font-medium">{{ ticket.against_label }}</span></div>{% endif %}
+          {% if ticket.complaint_reason %}<div>Reason: <span class="text-ink font-medium">{{ ticket.complaint_reason }}</span></div>{% endif %}
           {% if ticket.retrigger_count %}<div class="text-amber-600">Re-triggered {{ ticket.retrigger_count }}x</div>{% endif %}
         </div>
       </div>

@@ -1,12 +1,12 @@
 {% extends "base_ops.html" %}
-{% block title %}Repair Visits — Ops Console{% endblock %}
+{% block title %}Service Visits — Ops Console{% endblock %}
 {% block content %}
 <section class="max-w-6xl mx-auto px-4 py-8 space-y-6">
   <div class="flex items-center justify-between flex-wrap gap-3">
     <div>
-      <h1 class="text-2xl font-extrabold text-ink">Repair &amp; Execution Visits</h1>
+      <h1 class="text-2xl font-extrabold text-ink">Service &amp; Execution Visits</h1>
       <p class="text-xs text-ink-muted mt-1">
-        {% if is_pure_tech %}All site repair and follow-up work visits assigned to you.{% else %}All scheduled and completed repair visits across enquiries.{% endif %}
+        {% if is_pure_tech %}All site service and follow-up work visits assigned to you.{% else %}All scheduled and completed service visits across enquiries.{% endif %}
       </p>
     </div>
     <span class="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
@@ -71,8 +71,8 @@
 
       <div class="grid sm:grid-cols-2 gap-3 text-xs">
         <div class="bg-slate-50 border border-slate-100 rounded-xl p-3">
-          <span class="font-bold uppercase tracking-wider text-[10px] text-slate-400 block mb-1">Repair Scope &amp; Instructions</span>
-          <p class="text-ink">{{ rv.notes or 'Standard site repair / execution visit.' }}</p>
+          <span class="font-bold uppercase tracking-wider text-[10px] text-slate-400 block mb-1">Service Scope &amp; Instructions</span>
+          <p class="text-ink">{{ rv.notes or 'Standard site service / execution visit.' }}</p>
           {% if not is_pure_tech and rv.technician %}
           <p class="text-ink-subtle mt-1">Assigned Technician: <strong>{{ rv.technician.name }}</strong></p>
           {% endif %}
@@ -93,9 +93,13 @@
               🚗 Leaving Now
             </button>
           </form>
+          <a href="{{ url_for('admin.enquiry_visit_custom_checklist', enq_id=e.id, visit_id=rv.id) }}"
+             class="px-3 py-1.5 rounded-lg text-xs font-bold bg-navy-800 text-white hover:bg-navy-700 whitespace-nowrap">
+            📝 Custom Checklist{% if rv.custom_checklist %} ({{ rv.custom_checklist|length }}){% endif %}
+          </a>
           <a href="{{ url_for('admin.enquiry_repair_checklist', enq_id=e.id, visit_id=rv.id) }}"
              class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white hover:opacity-95 shadow-2xs whitespace-nowrap">
-            📋 Conduct Repair Checklist
+            📋 Conduct Service Checklist
           </a>
           <form method="post" action="{{ url_for('admin.enquiry_update_repair_visit', enq_id=e.id, visit_id=rv.id) }}" class="flex-1 flex flex-wrap items-center gap-2 m-0">
             <input type="text" name="tech_notes" value="{{ rv.tech_notes or '' }}" placeholder="Enter work update, parts replaced, or reason if incomplete..."
@@ -118,7 +122,7 @@
   </div>
   {% else %}
   <div class="card p-10 text-center text-ink-subtle text-sm">
-    No repair visits found in this view.
+    No service visits found in this view.
   </div>
   {% endif %}
 </section>

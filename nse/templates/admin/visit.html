@@ -145,9 +145,9 @@
           </label>
         </div>
         {% if v.service_report_path %}<span class="text-xs text-green-600">Current report uploaded ✓</span>{% endif %}</label>
-      <label class="block"><span class="text-sm font-medium text-slate-700">Site photos (multiple)</span>
-        <input type="file" name="photos" accept="image/*" multiple class="mt-1 w-full text-sm">
-        <input name="photo_caption" placeholder="Optional caption" class="mt-2 w-full px-3 py-1.5 rounded-lg border border-slate-300 text-sm"></label>
+      <div class="sm:col-span-2">
+        {% include "admin/_media_upload_rows.html" %}
+      </div>
     </div>
 
     <!-- ── Wave 2: Maintenance checklist ─────────────────────────── -->
@@ -215,6 +215,7 @@
     </form>
   </div>
 
+  {% if current_user.is_manager or current_user.is_admin %}
   <!-- ── On-site: raise a material quotation from inventory ──────────────── -->
   <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 mt-5">
     <h2 class="font-bold text-navy-800 mb-1">Raise material quotation</h2>
@@ -389,6 +390,7 @@
     </div>
     {% else %}<p class="text-slate-500 text-sm">No material quotations raised for this visit yet.</p>{% endif %}
   </div>
+  {% endif %}
 
   <!-- ── Wave 11: Defect reports ─────────────────────────────────────────── -->
   <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 mt-5">
@@ -498,10 +500,18 @@
   {% endif %}
 
   {% if v.photos %}
-  <h2 class="font-bold text-navy-800 mt-8 mb-3">Uploaded photos</h2>
-  <div class="grid grid-cols-3 gap-3">
+  <h2 class="font-bold text-navy-800 mt-8 mb-3">Uploaded Images &amp; Videos</h2>
+  <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
     {% for p in v.photos %}
-    <a href="{{ p.file_path|upload_url }}" target="_blank"><img src="{{ p.file_path|upload_url }}" class="w-full h-28 object-cover rounded-lg border border-slate-200"></a>
+    {% set is_vid = p.file_path.lower().endswith(('.mp4', '.mov', '.webm', '.m4v', '.avi')) %}
+    <div class="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      {% if is_vid %}
+      <video controls preload="metadata" src="{{ p.file_path|upload_url }}" class="w-full h-32 object-cover bg-black"></video>
+      {% else %}
+      <a href="{{ p.file_path|upload_url }}" target="_blank"><img src="{{ p.file_path|upload_url }}" class="w-full h-32 object-cover"></a>
+      {% endif %}
+      {% if p.caption %}<div class="p-2 text-xs text-slate-700 border-t border-slate-100">{{ p.caption }}</div>{% endif %}
+    </div>
     {% endfor %}
   </div>
   {% endif %}

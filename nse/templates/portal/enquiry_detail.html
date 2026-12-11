@@ -94,7 +94,7 @@
 
       {% if e.repair_visits %}
       <div class="card p-5 border-2 border-blue-200 bg-blue-50/30 space-y-3">
-        <h2 class="text-sm font-bold text-navy-900 uppercase tracking-wider">Repair &amp; Execution Visits ({{ e.repair_visits|length }})</h2>
+        <h2 class="text-sm font-bold text-navy-900 uppercase tracking-wider">Service &amp; Execution Visits ({{ e.repair_visits|length }})</h2>
         {% for rv in e.repair_visits %}
         <div class="bg-white rounded-xl border border-blue-100 p-4 space-y-1.5">
           <div class="flex items-center justify-between flex-wrap gap-2">
@@ -223,7 +223,20 @@
       document.addEventListener('DOMContentLoaded', function() { highlightStars('enqDetailStars', 5); });
       </script>
       {% endif %}
+
+      <!-- File a Complaint for This Project -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h3 class="font-bold text-navy-900 text-sm">Having an issue with this project?</h3>
+        <p class="text-xs text-slate-500 mt-0.5 mb-3">Report a visit or project-wide issue against a technician, admin, or service quality.</p>
+        <button type="button" onclick="document.getElementById('enquiryComplaintModal').classList.remove('hidden')"
+                class="w-full py-2.5 px-4 rounded-xl text-xs font-bold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 transition cursor-pointer">
+          File a Project Complaint
+        </button>
+      </div>
     </div>
   </div>
 </section>
+{% set modal_id = 'enquiryComplaintModal' %}
+{% set bound_enquiry = e %}
+{% include "portal/_project_complaint_modal.html" %}
 {% endblock %}
