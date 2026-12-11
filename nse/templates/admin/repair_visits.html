@@ -87,15 +87,17 @@
       <div class="pt-2 border-t border-slate-100 flex items-center justify-between flex-wrap gap-3">
         {% if rv.status != 'completed' %}
         <div class="flex-1 flex flex-wrap items-center gap-2">
+          {% if is_pure_tech %}
           <form method="post" action="{{ url_for('admin.tech_leaving', kind='repair_visit', target_id=rv.id) }}" class="m-0">
             <button type="submit"
                     class="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-white hover:bg-amber-600 shadow-2xs whitespace-nowrap cursor-pointer">
               🚗 Leaving Now
             </button>
           </form>
+          {% endif %}
           <a href="{{ url_for('admin.enquiry_visit_custom_checklist', enq_id=e.id, visit_id=rv.id) }}"
              class="px-3 py-1.5 rounded-lg text-xs font-bold bg-navy-800 text-white hover:bg-navy-700 whitespace-nowrap">
-            📝 Custom Checklist{% if rv.custom_checklist %} ({{ rv.custom_checklist|length }}){% endif %}
+            📝 Custom Checklist{% if e.custom_service_checklist %} ({{ e.custom_service_checklist|length }}){% endif %}
           </a>
           <a href="{{ url_for('admin.enquiry_repair_checklist', enq_id=e.id, visit_id=rv.id) }}"
              class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-primary text-white hover:opacity-95 shadow-2xs whitespace-nowrap">

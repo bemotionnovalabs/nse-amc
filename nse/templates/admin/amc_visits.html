@@ -74,7 +74,7 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        {% if v.status in ('scheduled', 'in_progress') %}
+        {% if is_pure_tech and v.status in ('scheduled', 'in_progress') %}
         <form method="post" action="{{ url_for('admin.tech_leaving', kind='visit', target_id=v.id) }}" class="m-0">
           <button type="submit" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white cursor-pointer">
             🚗 Leaving Now

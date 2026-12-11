@@ -55,6 +55,7 @@ def _ensure_tech_tables():
     visit_technicians.create(db.engine, checkfirst=True)
     enquiry_visit_technicians.create(db.engine, checkfirst=True)
     ServiceVisitChecklistItem.__table__.create(db.engine, checkfirst=True)
+    ServiceVisitChecklistItem.ensure_inquiry_column()
     EnquiryVisit.ensure_followup_columns()
 
 
@@ -392,7 +393,10 @@ def amc_requests():
             selectinload(Contract.service_quotations),
         )
         .filter(
-            Contract.status == "pending",
+            or_(
+                Contract.status == "pending",
+                Contract.agreement_accepted.is_(False),
+            ),
             or_(
                 Contract.application_notes.ilike("%category:amc%"),
                 Contract.plan_id.isnot(None),
@@ -1166,7 +1170,9 @@ def add_extra_visit(contract_id):
     date_str = f.get("scheduled_date")
     sched_date = datetime.strptime(date_str, "%Y-%m-%d").date() if date_str else date.today()
     sched_time = (f.get("scheduled_time") or "").strip() or None
-    tech_id = f.get("technician_id", type=int) or None
+    tech_ids = f.getlist("technician_ids", type=int)
+    if not tech_ids and f.get("technician_id", type=int):
+        tech_ids = [f.get("technician_id", type=int)]
     notes = (f.get("notes") or "").strip() or None
 
     existing_nums = [v.visit_number for v in c.visits]
@@ -1187,10 +1193,10 @@ def add_extra_visit(contract_id):
         visit_type=v_type,
         scheduled_date=sched_date,
         scheduled_time=sched_time,
-        technician_id=tech_id,
         notes=notes,
         status="scheduled",
     )
+    v.set_technicians(tech_ids)
     db.session.add(v)
     if c.total_visits and next_num > c.total_visits:
         c.total_visits = next_num
@@ -2394,6 +2400,26 @@ def enquiry_detail(enq_id):
                            amc_plans=amc_plans)
 
 
+@admin_bp.route("/enquiry/<int:enq_id>/service-visits")
+@login_required
+@staff_required
+def enquiry_service_visits(enq_id):
+    """Dedicated, zero-scroll page for managing all Service & Execution Visits of an enquiry."""
+    _ensure_tech_tables()
+    e = db.session.get(Enquiry, enq_id) or abort(404)
+    is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
+    if is_pure_tech:
+        is_repair_tech = any(current_user.id in rv.assigned_technician_ids for rv in (e.repair_visits or []))
+        if e.assigned_to_id != current_user.id and not is_repair_tech:
+            flash("You can only view service visits assigned to you.", "warning")
+            return redirect(url_for("admin.day_plan"))
+    technicians = User.query.filter(User.role.in_(["technician", "admin"])).order_by(User.name).all()
+    return render_template("admin/enquiry_service_visits.html",
+                           inquiry=e,
+                           technicians=technicians,
+                           is_pure_tech=is_pure_tech)
+
+
 @admin_bp.route("/enquiry/<int:enq_id>/assign", methods=["POST"])
 @login_required
 @manager_required
@@ -3001,7 +3027,7 @@ def enquiry_add_repair_visit(enq_id):
         except Exception:
             pass
 
-    flash(f"Repair Visit #{next_num} assigned to {tech.name} for {sched_date.strftime('%d %b %Y')}.", "success")
+    flash(f"Service Visit #{next_num} assigned to {tech_names} for {sched_date.strftime('%d %b %Y')}.", "success")
     return redirect(request.referrer or url_for("admin.enquiry_detail", enq_id=e.id))
 
 
@@ -3355,12 +3381,18 @@ def enquiry_visit_custom_checklist(enq_id, visit_id):
         flash("You can only access checklists for visits assigned to you.", "warning")
         return redirect(url_for("admin.repair_visits"))
 
+    visit_ids = [v.id for v in (e.repair_visits or [])]
+    shared_filter = (
+        or_(ServiceVisitChecklistItem.inquiry_id == e.id, ServiceVisitChecklistItem.enquiry_visit_id.in_(visit_ids))
+        if visit_ids else (ServiceVisitChecklistItem.inquiry_id == e.id)
+    )
+
     if request.method == "POST":
         names = request.form.getlist("item_name")
         statuses = request.form.getlist("item_status")
         notes = request.form.getlist("item_note")
 
-        ServiceVisitChecklistItem.query.filter_by(enquiry_visit_id=ev.id).delete()
+        ServiceVisitChecklistItem.query.filter(shared_filter).delete(synchronize_session=False)
         count = 0
         for idx, raw_name in enumerate(names):
             name = (raw_name or "").strip()
@@ -3371,6 +3403,7 @@ def enquiry_visit_custom_checklist(enq_id, visit_id):
                 st = "pending"
             note = (notes[idx] if idx < len(notes) else "").strip() or None
             db.session.add(ServiceVisitChecklistItem(
+                inquiry_id=e.id,
                 enquiry_visit_id=ev.id,
                 item=name,
                 status=st,
@@ -3400,10 +3433,15 @@ def enquiry_visit_custom_checklist(enq_id, visit_id):
             details=f"{current_user.name} saved {count} custom checklist item(s) for Visit #{ev.visit_number}.",
         ))
         db.session.commit()
-        flash(f"Custom checklist saved ({count} item(s)) for Visit #{ev.visit_number}.", "success")
+        flash(f"Custom checklist saved ({count} item(s)) for {e.ref_code} (shared across all service visits).", "success")
         return redirect(url_for("admin.enquiry_visit_custom_checklist", enq_id=e.id, visit_id=ev.id))
 
-    return render_template("admin/service_visit_checklist.html", e=e, ev=ev, items=ev.custom_checklist)
+    shared_items = (
+        ServiceVisitChecklistItem.query.filter(shared_filter)
+        .order_by(ServiceVisitChecklistItem.sort_order, ServiceVisitChecklistItem.id)
+        .all()
+    )
+    return render_template("admin/service_visit_checklist.html", e=e, ev=ev, items=shared_items)
 
 
 @admin_bp.route("/enquiry/<int:enq_id>/repair-visit/<int:visit_id>/post-decision", methods=["POST"])
@@ -3965,8 +4003,17 @@ def analytics():
 def tickets():
     """List all support tickets & site backlog tasks for staff."""
     SupportTicket.ensure_project_columns()
+    is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
     status_filter = request.args.get("status", "").strip().lower()
-    q = SupportTicket.query
+    base_q = SupportTicket.query
+    if is_pure_tech:
+        base_q = base_q.filter(~or_(
+            SupportTicket.contract_id.isnot(None),
+            SupportTicket.enquiry_id.isnot(None),
+            SupportTicket.complaint_scope.isnot(None),
+            SupportTicket.category == "project_complaint",
+        ))
+    q = base_q
 
     today = date.today()
     if status_filter == "today":
@@ -3979,13 +4026,13 @@ def tickets():
         q = q.filter(SupportTicket.status == status_filter)
 
     all_tickets = q.order_by(SupportTicket.created_at.desc()).all()
-    open_count = SupportTicket.query.filter(
+    open_count = base_q.filter(
         SupportTicket.status.in_(["open", "acknowledged"])).count()
-    today_count = SupportTicket.query.filter(
+    today_count = base_q.filter(
         SupportTicket.created_at >= datetime.combine(today, datetime.min.time())).count()
-    backlog_count = SupportTicket.query.filter(
+    backlog_count = base_q.filter(
         SupportTicket.status.in_(["open", "acknowledged"]), SupportTicket.scheduled_date == None).count()
-    scheduled_count = SupportTicket.query.filter(
+    scheduled_count = base_q.filter(
         SupportTicket.status.in_(["open", "acknowledged"]), SupportTicket.scheduled_date != None).count()
 
     active_contracts = Contract.query.filter(Contract.status.in_(["active", "pending"])).order_by(Contract.site_name).all()
@@ -4001,7 +4048,7 @@ def tickets():
 
 @admin_bp.route("/project-complaints")
 @login_required
-@staff_required
+@manager_required
 def project_complaints():
     """Dedicated Admin tab for project-level complaints (visit or whole project, against technician/admin, reason & problem)."""
     SupportTicket.ensure_project_columns()
@@ -4119,9 +4166,17 @@ def ticket_create():
 @staff_required
 def ticket_detail(ticket_id):
     """View and respond to a support ticket."""
+    SupportTicket.ensure_project_columns()
     t = db.session.get(SupportTicket, ticket_id) or abort(404)
+    is_pure_tech = current_user.is_technician and not (current_user.is_manager or current_user.is_admin)
+    if is_pure_tech and (t.contract_id or t.enquiry_id or t.complaint_scope or t.category == "project_complaint"):
+        flash("Project-specific complaints are reserved for management.", "warning")
+        return redirect(url_for("admin.tickets"))
 
     if request.method == "POST":
+        if is_pure_tech:
+            flash("Only managers or admins can reply to or update complaints.", "warning")
+            return redirect(url_for("admin.ticket_detail", ticket_id=t.id))
         action = request.form.get("action")
 
         if action == "acknowledge":

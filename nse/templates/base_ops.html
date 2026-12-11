@@ -198,10 +198,6 @@
         <span style="flex:1;">Complaints</span>
         {% if open_ticket_count %}<span style="background:#d23f3f;color:#fff;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;">{{ open_ticket_count }}</span>{% endif %}
       </a>
-      <a href="{{ url_for('admin.project_complaints') }}" class="snav {{ 'active' if _ep == 'admin.project_complaints' }}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/><path d="M12 11v3M12 17h.01"/></svg>
-        <span style="flex:1;">Project Complaints</span>
-      </a>
       {% endif %}
 
       {% if current_user.is_manager %}

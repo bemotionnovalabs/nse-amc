@@ -186,7 +186,7 @@
         <div class="bg-white border border-emerald-200 rounded-lg p-3 flex items-center justify-between flex-wrap gap-2 text-xs">
           <div>
             <span class="font-bold text-ink">Visit #{{ rv.visit_number }}</span>
-            · <span class="font-medium text-ink-muted">{{ rv.technician.name if rv.technician else 'Unassigned' }}</span>
+            · <span class="font-medium text-ink-muted">{{ rv.assigned_technicians_label or 'Unassigned' }}</span>
             · {{ rv.scheduled_date|datefmt if rv.scheduled_date else 'TBD' }} ({{ rv.time_slot or 'Standard' }})
             {% if rv.notes %}<div class="text-ink-subtle mt-0.5">{{ rv.notes }}</div>{% endif %}
             {% if rv.tech_notes %}<div class="text-blue-700 mt-0.5 font-medium">Tech Update: {{ rv.tech_notes }}</div>{% endif %}
@@ -199,34 +199,42 @@
       </div>
       {% endif %}
 
-      <form method="post" action="{{ url_for('admin.enquiry_add_repair_visit', enq_id=linked_enquiry.id) }}" class="grid sm:grid-cols-4 gap-2.5 items-end m-0">
+      <form method="post" action="{{ url_for('admin.enquiry_add_repair_visit', enq_id=linked_enquiry.id) }}" class="space-y-3 m-0">
         <div>
-          <label class="block text-[11px] font-semibold text-ink-muted mb-1">Assign Technician</label>
-          <select name="technician_id" required class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white">
-            <option value="">— Select Technician —</option>
+          <label class="block text-[11px] font-semibold text-ink-muted mb-1">Assign Technician(s) <span class="font-normal">(select one or multiple)</span></label>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 bg-white rounded-lg border border-slate-300 p-2.5">
             {% for t in technicians %}
-            <option value="{{ t.id }}" {{ 'selected' if linked_enquiry.assigned_to_id == t.id }}>{{ t.name }}</option>
+            <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="technician_ids" value="{{ t.id }}" {{ 'checked' if linked_enquiry.assigned_to_id == t.id }} class="rounded border-slate-300 text-navy-800">
+              <span>{{ t.name }}</span>
+            </label>
             {% endfor %}
-          </select>
+          </div>
+        </div>
+        <div class="grid sm:grid-cols-4 gap-2.5 items-end">
+          <div>
+            <label class="block text-[11px] font-semibold text-ink-muted mb-1">Visit Date</label>
+            <input type="date" name="scheduled_date" min="{{ today.isoformat() }}" required class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white">
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-ink-muted mb-1">Time Slot</label>
+            <select name="time_slot" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white">
+              <option value="Morning (10:00 AM – 01:00 PM)">Morning (10 AM – 1 PM)</option>
+              <option value="Afternoon (02:00 PM – 05:00 PM)">Afternoon (2 PM – 5 PM)</option>
+              <option value="Full Day (10:00 AM – 06:00 PM)">Full Day (10 AM – 6 PM)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold text-ink-muted mb-1">Exact Time (optional)</label>
+            <input type="time" name="exact_time" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white" title="Overrides time slot if set">
+          </div>
+          <div>
+            <button type="submit" class="w-full px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer">
+              {% if linked_enquiry.repair_visits %}+ Add Visit #{{ linked_enquiry.repair_visits|length + 1 }}{% else %}Assign Technician Visit{% endif %}
+            </button>
+          </div>
         </div>
         <div>
-          <label class="block text-[11px] font-semibold text-ink-muted mb-1">Visit Date</label>
-          <input type="date" name="scheduled_date" min="{{ today.isoformat() }}" required class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white">
-        </div>
-        <div>
-          <label class="block text-[11px] font-semibold text-ink-muted mb-1">Time Slot</label>
-          <select name="time_slot" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white">
-            <option value="Morning (10:00 AM – 01:00 PM)">Morning (10 AM – 1 PM)</option>
-            <option value="Afternoon (02:00 PM – 05:00 PM)">Afternoon (2 PM – 5 PM)</option>
-            <option value="Full Day (10:00 AM – 06:00 PM)">Full Day (10 AM – 6 PM)</option>
-          </select>
-        </div>
-        <div>
-          <button type="submit" class="w-full px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer">
-            {% if linked_enquiry.repair_visits %}+ Add Visit #{{ linked_enquiry.repair_visits|length + 1 }}{% else %}Assign Technician Visit{% endif %}
-          </button>
-        </div>
-        <div class="sm:col-span-4">
           <input type="text" name="notes" placeholder="Service / work scope instructions for technician (optional)..."
                  class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">
         </div>

@@ -39,7 +39,14 @@
           {% if enquiries %}
           <optgroup label="Enquiry Projects">
             {% for e_opt in enquiries %}
-            <option value="enquiry:{{ e_opt.id }}">{{ e_opt.ref_code }} — {{ e_opt.subject or e_opt.service_requirement or 'Enquiry' }}</option>
+            {% set e_visits = [] %}
+            {% if e_opt.visit_scheduled_date or e_opt.assigned_to_id or e_opt.visit_completed_at %}
+              {% set _ = e_visits.append({'id': 'enq_site_visit', 'label': 'Site Inspection Visit' ~ (' (' ~ e_opt.visit_scheduled_date.strftime('%d %b %Y') ~ ')' if e_opt.visit_scheduled_date else '')}) %}
+            {% endif %}
+            {% for rv in e_opt.repair_visits %}
+              {% set _ = e_visits.append({'id': 'rv_' ~ rv.id, 'label': 'Service Visit #' ~ rv.visit_number ~ (' (' ~ rv.scheduled_date.strftime('%d %b %Y') ~ ')' if rv.scheduled_date else '')}) %}
+            {% endfor %}
+            <option value="enquiry:{{ e_opt.id }}" data-visits='{{ e_visits|tojson }}'>{{ e_opt.ref_code }} — {{ e_opt.subject or e_opt.service_requirement or 'Enquiry' }}</option>
             {% endfor %}
           </optgroup>
           {% endif %}
@@ -76,6 +83,13 @@
           {% if bound_contract is defined and bound_contract %}
             {% for v in bound_contract.visits %}
             <option value="{{ v.id }}">{{ v.label }}{% if v.scheduled_date %} ({{ v.scheduled_date.strftime('%d %b %Y') }}){% endif %}</option>
+            {% endfor %}
+          {% elif bound_enquiry is defined and bound_enquiry %}
+            {% if bound_enquiry.visit_scheduled_date or bound_enquiry.assigned_to_id or bound_enquiry.visit_completed_at %}
+            <option value="enq_site_visit">Site Inspection Visit{% if bound_enquiry.visit_scheduled_date %} ({{ bound_enquiry.visit_scheduled_date.strftime('%d %b %Y') }}){% endif %}</option>
+            {% endif %}
+            {% for rv in bound_enquiry.repair_visits %}
+            <option value="rv_{{ rv.id }}">Service Visit #{{ rv.visit_number }}{% if rv.scheduled_date %} ({{ rv.scheduled_date.strftime('%d %b %Y') }}){% endif %}</option>
             {% endfor %}
           {% endif %}
         </select>

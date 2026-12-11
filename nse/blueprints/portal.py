@@ -945,15 +945,17 @@ def enquiry_amc_respond(enq_id):
 
     decision = (request.form.get("decision") or "").strip().lower()
     if decision == "accept":
-        # Match suggested AMCPlan if mentioned in history
+        # Match suggested AMCPlan if mentioned in latest suggestion history (desc order)
         matched_plan = None
         sug_logs = [h for h in e.history_logs if h.action == "AMC Suggested to Customer"]
         if sug_logs:
-            det = (sug_logs[-1].details or "").lower()
+            det = (sug_logs[0].details or "").lower()
             for p in AMCPlan.query.filter_by(active=True).all():
                 if p.name and p.name.lower() in det:
                     matched_plan = p
                     break
+        if not matched_plan:
+            matched_plan = AMCPlan.query.filter_by(active=True).order_by(AMCPlan.price.asc()).first()
 
         c = Contract(
             status="pending",
@@ -1416,8 +1418,10 @@ def amc_requests():
                  .order_by(Contract.created_at.desc())
                  .all())
     pending_requests = [
-        c for c in contracts 
-        if c.status == "pending" or (c.lead_stage and c.lead_stage in ("inquiry", "inspection_scheduled", "inspection_done", "quote_sent"))
+        c for c in contracts
+        if c.status == "pending"
+        or not c.agreement_accepted
+        or (c.lead_stage and c.lead_stage in ("inquiry", "inspection_scheduled", "inspection_done", "quote_sent", "pending_agreement", "agreement_pending"))
     ]
     active_contracts = [
         c for c in contracts 
@@ -1702,15 +1706,33 @@ def raise_ticket():
                 site_name = enq.subject or enq.address or enq.ref_code
         except (ValueError, TypeError):
             enquiry_id = None
+    visit_label = None
     if visit_id and complaint_scope in (None, "", "visit"):
-        try:
-            v = db.session.get(Visit, int(visit_id))
-            if not v or (v.contract and v.contract.customer_id != current_user.id):
-                visit_id = None
-            elif not contract_id and v.contract_id:
-                contract_id = v.contract_id
-        except (ValueError, TypeError):
+        raw_vid = str(visit_id).strip()
+        if raw_vid == "enq_site_visit":
+            visit_label = "Site Inspection Visit"
             visit_id = None
+        elif raw_vid.startswith("rv_"):
+            try:
+                from ..models import EnquiryVisit
+                rv = db.session.get(EnquiryVisit, int(raw_vid.split("_", 1)[1]))
+                if rv:
+                    d_str = rv.scheduled_date.strftime("%d %b %Y") if rv.scheduled_date else ""
+                    visit_label = f"Service Visit #{rv.visit_number}" + (f" ({d_str})" if d_str else "")
+            except (ValueError, TypeError):
+                pass
+            visit_id = None
+        else:
+            try:
+                v = db.session.get(Visit, int(raw_vid))
+                if not v or (v.contract and v.contract.customer_id != current_user.id):
+                    visit_id = None
+                else:
+                    visit_label = v.label
+                    if not contract_id and v.contract_id:
+                        contract_id = v.contract_id
+            except (ValueError, TypeError):
+                visit_id = None
     elif complaint_scope == "whole_project":
         visit_id = None
 
@@ -1720,6 +1742,7 @@ def raise_ticket():
         contract_id=int(contract_id) if contract_id else None,
         enquiry_id=int(enquiry_id) if enquiry_id else None,
         visit_id=int(visit_id) if visit_id else None,
+        visit_label=visit_label,
         title=title,
         description=description,
         voice_note=voice_note or None,
@@ -1761,8 +1784,9 @@ def raise_ticket():
 
     db.session.commit()
 
-    # Notify all staff
-    notify_staff(
+    # Notify managers only for project-specific complaints; general tickets notify staff
+    _notify_fn = notify_managers if is_project else notify_staff
+    _notify_fn(
         f"New complaint: {ticket.reference}",
         f"{current_user.name} raised '{title}'.",
         link=url_for("admin.ticket_detail", ticket_id=ticket.id),

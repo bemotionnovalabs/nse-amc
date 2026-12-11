@@ -252,15 +252,28 @@
         </div>
         <div>
           <label class="block text-xs font-semibold text-ink-muted mb-1">Area / Locality</label>
-          <input type="text" name="area" placeholder="e.g. Vesu, Piplod">
+          <input type="text" name="area" id="propArea" placeholder="e.g. Vesu, Piplod">
         </div>
         <div>
           <label class="block text-xs font-semibold text-ink-muted mb-1">City</label>
-          <input type="text" name="city" value="{{ current_user.city or 'Surat, Gujarat' }}">
+          <input type="text" name="city" id="propCity" value="{{ current_user.city or 'Surat, Gujarat' }}">
         </div>
         <div class="sm:col-span-2">
           <label class="block text-xs font-semibold text-ink-muted mb-1">Full Site Address *</label>
-          <textarea name="site_address" rows="2" required placeholder="Building no., floor, street, landmark..."></textarea>
+          <textarea name="site_address" id="propAddress" rows="2" required placeholder="Building no., floor, street, landmark..."></textarea>
+          <div class="mt-2.5 flex flex-wrap items-center gap-2">
+            <button type="button" id="propUseLocationBtn"
+                    class="inline-flex items-center gap-2 text-xs font-semibold text-primary border border-slate-300 bg-white rounded-lg px-3.5 py-2 hover:border-primary transition cursor-pointer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 21s-7-6.6-7-11a7 7 0 0 1 14 0c0 4.4-7 11-7 11z" />
+                <circle cx="12" cy="10" r="2.5" />
+              </svg>
+              Use my current location
+            </button>
+            <span id="propLocStatus" class="text-xs text-slate-500"></span>
+            <input type="hidden" name="latitude" id="propLat">
+            <input type="hidden" name="longitude" id="propLng">
+          </div>
         </div>
       </div>
       <button type="submit" class="btn btn-primary w-full py-2.5">Save Property Address</button>
@@ -280,6 +293,84 @@ function switchProfileTab(tab) {
   if (bDet) bDet.className = 'px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ' + (!isProps ? 'bg-navy-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200');
   if (bProps) bProps.className = 'px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ' + (isProps ? 'bg-navy-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200');
 }
+(function () {
+  var btn = document.getElementById('propUseLocationBtn');
+  if (!btn) return;
+  var defaultBtnHtml = btn.innerHTML;
+  function resetBtn() {
+    btn.disabled = false;
+    btn.innerHTML = defaultBtnHtml;
+  }
+  function applyCoords(lat, lng, status, fallbackLabel) {
+    document.getElementById('propLat').value = lat;
+    document.getElementById('propLng').value = lng;
+    status.innerHTML = 'Location captured &#10003; (fetching address…) <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+    var addr = document.getElementById('propAddress');
+    var area = document.getElementById('propArea');
+    var city = document.getElementById('propCity');
+    fetch('/geo/reverse?lat=' + encodeURIComponent(lat) + '&lng=' + encodeURIComponent(lng))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && data.ok && data.address) {
+          if (addr) addr.value = data.address;
+          if (area && data.area) area.value = data.area;
+          if (city && data.city) city.value = data.city;
+          status.innerHTML = 'Location &amp; address captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+        } else {
+          if (addr && !addr.value.trim()) addr.value = fallbackLabel || ('Near ' + lat + ', ' + lng + ' (GPS location)');
+          status.innerHTML = 'Coordinates captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+        }
+        resetBtn();
+      })
+      .catch(function () {
+        if (addr && !addr.value.trim()) addr.value = fallbackLabel || ('Near ' + lat + ', ' + lng + ' (GPS location)');
+        status.innerHTML = 'Coordinates captured &#10003; <a class="text-primary underline" target="_blank" href="https://maps.google.com/?q=' + lat + ',' + lng + '">view on map</a>';
+        resetBtn();
+      });
+  }
+  function ipFallback(status, reason) {
+    fetch('/geo/ip')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && d.ok && d.lat && d.lng) {
+          applyCoords(d.lat, d.lng, status, d.label);
+        } else {
+          status.textContent = reason || 'Could not get location. Please type the address instead.';
+          resetBtn();
+        }
+      })
+      .catch(function () {
+        status.textContent = reason || 'Could not get location. Please type the address instead.';
+        resetBtn();
+      });
+  }
+  btn.addEventListener('click', function () {
+    var status = document.getElementById('propLocStatus');
+    btn.disabled = true;
+    btn.textContent = 'Detecting location…';
+    if (!navigator.geolocation) {
+      status.textContent = 'Detecting approximate location…';
+      ipFallback(status, 'Location not supported on this device.');
+      return;
+    }
+    status.textContent = 'Getting your location…';
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      applyCoords(pos.coords.latitude.toFixed(6), pos.coords.longitude.toFixed(6), status);
+    }, function (err) {
+      if (err && err.code === 1) {
+        status.textContent = 'Location permission denied. Trying approximate location…';
+        ipFallback(status, 'Location permission denied. Please allow location access or type your address.');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(function (pos2) {
+        applyCoords(pos2.coords.latitude.toFixed(6), pos2.coords.longitude.toFixed(6), status);
+      }, function () {
+        status.textContent = 'GPS unavailable. Trying approximate location…';
+        ipFallback(status, 'Could not get GPS location. Please type the address instead.');
+      }, { enableHighAccuracy: false, timeout: 5000, maximumAge: 120000 });
+    }, { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 });
+  });
+})();
 (function () {
   const card = document.getElementById('profile-progress-card');
   const bar = document.getElementById('profile-progress-bar');

@@ -125,7 +125,7 @@
   {% endif %}
 
   <!-- Action panel -->
-  {% if ticket.status not in ('resolved', 'closed') %}
+  {% if current_user.is_manager and ticket.status not in ('resolved', 'closed') %}
   <div class="card p-6 mt-4 space-y-4">
     <h2 class="font-bold text-ink">Respond to this ticket</h2>
 

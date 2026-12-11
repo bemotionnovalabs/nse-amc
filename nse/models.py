@@ -2095,6 +2095,7 @@ class SupportTicket(db.Model):
     complaint_scope   = db.Column(db.String(30), nullable=True)   # visit / whole_project
     complaint_against = db.Column(db.String(40), nullable=True)   # technician / admin / both / service_quality / other
     complaint_reason  = db.Column(db.String(120), nullable=True)  # e.g. Delayed Visit, Technician Behaviour, etc.
+    visit_label       = db.Column(db.String(120), nullable=True)  # label when complaint is for an enquiry/service visit
 
     title            = db.Column(db.String(200), nullable=False)
     description      = db.Column(db.Text, nullable=False)
@@ -2153,6 +2154,7 @@ class SupportTicket(db.Model):
             ("complaint_scope", "VARCHAR(30)"),
             ("complaint_against", "VARCHAR(40)"),
             ("complaint_reason", "VARCHAR(120)"),
+            ("visit_label", "VARCHAR(120)"),
         ]
         try:
             existing = {c["name"] for c in inspect(db.engine).get_columns("support_tickets")}
@@ -2174,7 +2176,8 @@ class SupportTicket(db.Model):
     @property
     def scope_label(self):
         if self.complaint_scope == "visit":
-            return f"Specific Visit ({self.visit.label})" if self.visit else "Specific Visit"
+            lbl = self.visit_label or (self.visit.label if self.visit else "")
+            return f"Specific Visit ({lbl})" if lbl else "Specific Visit"
         if self.complaint_scope == "whole_project":
             return "Whole Project"
         return "General"
@@ -2523,10 +2526,11 @@ class EnquiryVisit(db.Model):
 
 
 class ServiceVisitChecklistItem(db.Model):
-    """Custom site-specific checklist created & filled by admin or technician for a service visit."""
+    """Custom site-specific checklist shared across all service visits of an enquiry."""
     __tablename__ = "service_visit_checklist_items"
 
     id               = db.Column(db.Integer, primary_key=True)
+    inquiry_id       = db.Column(db.Integer, db.ForeignKey("enquiries.id", ondelete="CASCADE"), nullable=True, index=True)
     enquiry_visit_id = db.Column(db.Integer, db.ForeignKey("enquiry_visits.id", ondelete="CASCADE"), nullable=False, index=True)
     item             = db.Column(db.String(200), nullable=False)
     status           = db.Column(db.String(20), default="pending")  # pending / done / issue / na
@@ -2534,6 +2538,16 @@ class ServiceVisitChecklistItem(db.Model):
     created_by_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     sort_order       = db.Column(db.Integer, default=0)
 
+    inquiry = db.relationship(
+        "Enquiry",
+        backref=db.backref(
+            "custom_service_checklist",
+            lazy=True,
+            cascade="all, delete-orphan",
+            order_by="ServiceVisitChecklistItem.sort_order, ServiceVisitChecklistItem.id",
+        ),
+        foreign_keys=[inquiry_id],
+    )
     enquiry_visit = db.relationship(
         "EnquiryVisit",
         backref=db.backref(
@@ -2545,6 +2559,25 @@ class ServiceVisitChecklistItem(db.Model):
         foreign_keys=[enquiry_visit_id],
     )
     created_by = db.relationship("User", foreign_keys=[created_by_id])
+
+    _inquiry_col_ensured = False
+
+    @classmethod
+    def ensure_inquiry_column(cls):
+        if cls._inquiry_col_ensured:
+            return
+        from sqlalchemy import inspect, text
+        try:
+            existing = {c["name"] for c in inspect(db.engine).get_columns("service_visit_checklist_items")}
+            if "inquiry_id" not in existing:
+                with db.engine.begin() as conn:
+                    try:
+                        conn.execute(text("ALTER TABLE service_visit_checklist_items ADD COLUMN IF NOT EXISTS inquiry_id INTEGER"))
+                    except Exception:
+                        conn.execute(text("ALTER TABLE service_visit_checklist_items ADD COLUMN inquiry_id INTEGER"))
+            cls._inquiry_col_ensured = True
+        except Exception:
+            pass
 
 
 class SavedProperty(db.Model):

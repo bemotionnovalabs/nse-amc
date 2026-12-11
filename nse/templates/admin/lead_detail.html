@@ -191,11 +191,13 @@
   <div class="card p-6 mb-6 text-center">
     <p class="text-sm text-ink-subtle mb-3">Let the client know when you're on the way, and fill the Fire Safety Health Check-up on site.</p>
     <div class="flex items-center justify-center gap-3 flex-wrap">
+      {% if current_user.is_technician and not (current_user.is_manager or current_user.is_admin) %}
       <form method="post" action="{{ url_for('admin.tech_leaving', kind='lead', target_id=c.id) }}" class="m-0">
         <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-sm shadow-sm cursor-pointer">
           🚗 Leaving Now
         </button>
       </form>
+      {% endif %}
       <a href="{{ url_for('admin.health_report', contract_id=c.id) }}" class="btn btn-navy">Start inspection report</a>
     </div>
   </div>
